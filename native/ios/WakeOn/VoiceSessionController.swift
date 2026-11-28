@@ -1758,13 +1758,26 @@ final class VoiceSessionController: ObservableObject {
         if let spotify = pendingSpotify {
             pendingSpotify = nil
             Task {
+                laterCapture?.app("spotify_open", ["title": spotify.title, "app_url": spotify.appURL.absoluteString,
+                                                   "web_url": spotify.webURL?.absoluteString ?? NSNull()])
+                // With Spotify connected, play through its API: no app switch, and it works with
+                // Pixie in the background or the phone locked. Opening Spotify is the fallback
+                // when it isn't open on any device (or for a search).
+                if SpotifyAccount.isConnected, SpotifyAccount.playBody(spotify.appURL.absoluteString) != nil {
+                    // Let the call's audio session go first, as for the other playback commands.
+                    try? await Task.sleep(for: .milliseconds(800))
+                    let outcome = await SpotifyAccount.play(spotify.appURL.absoluteString)
+                    if outcome == .done {
+                        laterCapture?.app("spotify_opened", ["outcome": "api"])
+                        return
+                    }
+                    self.log("spotify_play fell back to opening Spotify: \(outcome)")
+                }
                 // Leave the screen only once the restarting listener's microphone runs: iOS
                 // won't start it once Spotify has the screen and Pixie is in the background.
                 let wake = WakeController.shared
                 for _ in 0..<60 where wake.busy && !wake.enabled { try? await Task.sleep(for: .milliseconds(50)) }
                 self.log("spotify_after_listener listening=\(wake.enabled)")
-                laterCapture?.app("spotify_open", ["title": spotify.title, "app_url": spotify.appURL.absoluteString,
-                                                   "web_url": spotify.webURL?.absoluteString ?? NSNull()])
                 SpotifyPlayer.open(spotify) { outcome in
                     laterCapture?.app("spotify_opened", ["outcome": outcome])
                 }

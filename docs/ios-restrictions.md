@@ -36,6 +36,10 @@ are the Release builds `testflight.sh` uploads; App Store Connect checks them.
   app "Pixie" is in Development Mode, so only Premium accounts added under User Management in
   Spotify's developer dashboard can connect (at most 5). When nothing has played for a while,
   Spotify has no active device and resume fails; Pixie posts a notification saying so.
+- With Spotify connected, "play X" also goes through the Web API (since 2026-11-28): no switch
+  to Spotify, and it works with Pixie in the background or the phone locked. It plays on the
+  active device, else on this iPhone's Spotify if it's open in the background. Only when Spotify
+  isn't open anywhere (or for a search, which the API can't start) does Pixie open the app.
 
 ## The microphone and audio session in the background
 

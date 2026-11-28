@@ -140,4 +140,47 @@ final class AfterCallStepTests: XCTestCase {
         XCTAssertEqual(tools.map(ChatToolSteps.label), ["Playing Song by A in Spotify"])
         XCTAssertEqual(tools.first?.sources.first?.url, "https://open.spotify.com/track/1")
     }
+
+    /// iOS confirms an app opened only once that app has the screen; Pixie may be suspended
+    /// first, so the confirmation never gets written. The step mustn't stay on "Opening".
+    func testUnconfirmedSpotifyOpenStillReadsAsDone() throws {
+        let all = items(call("play_spotify", #"{"title":"Song by A","spotify_url":"https://open.spotify.com/track/1","query":"q"}"#,
+                             kind: ["kind": "spotify"], output: "Opening")
+            + [line(2, "app", ["type": "app.call_ended", "reason": "close_requested", "spotify_pending": true]),
+               line(2.5, "app", ["type": "app.spotify_open", "title": "Song by A", "app_url": "spotify:track:1", "web_url": "https://open.spotify.com/track/1"])])
+        let tools = all.compactMap { item -> ChatItem.Tool? in if case let .tool(tool) = item.kind { tool } else { nil } }
+        XCTAssertEqual(tools.map(\.state), [.done])
+        XCTAssertEqual(tools.map(ChatToolSteps.label), ["Playing Song by A in Spotify"])
+    }
+
+    func testPlayedThroughTheAPIWithoutLeavingPixie() throws {
+        let all = items(call("play_spotify", #"{"title":"Song by A","spotify_url":"https://open.spotify.com/track/1","query":"q"}"#,
+                             kind: ["kind": "spotify"], output: "Opening")
+            + [line(2, "app", ["type": "app.call_ended", "reason": "close_requested", "spotify_pending": true]),
+               line(2.1, "app", ["type": "app.spotify_open", "title": "Song by A", "app_url": "spotify:track:1"]),
+               line(3, "app", ["type": "app.spotify_opened", "outcome": "api"])])
+        let tool = try XCTUnwrap(all.compactMap { item -> ChatItem.Tool? in if case let .tool(tool) = item.kind { tool } else { nil } }.first)
+        XCTAssertEqual(ChatToolSteps.label(tool), "Playing Song by A in Spotify")
+        XCTAssertTrue(tool.result?.contains("without leaving") == true)
+    }
+}
+
+/// Playing a Spotify link through the Web API instead of switching to Spotify (2026-11-28).
+final class SpotifyPlayTests: XCTestCase {
+    func testPlayBodyForEachKindOfLink() {
+        XCTAssertEqual(SpotifyAccount.playBody("spotify:track:3eT")?["uris"] as? [String], ["spotify:track:3eT"])
+        XCTAssertEqual(SpotifyAccount.playBody("spotify:album:9x")?["context_uri"] as? String, "spotify:album:9x")
+        XCTAssertEqual(SpotifyAccount.playBody("spotify:playlist:p")?["context_uri"] as? String, "spotify:playlist:p")
+        XCTAssertNil(SpotifyAccount.playBody("spotify:search:ABBA%20Holly"), "a search still opens the app")
+    }
+
+    func testFallbackDevicePrefersThisPhone() throws {
+        let devices = try JSONSerialization.data(withJSONObject: ["devices": [
+            ["id": "mac", "type": "Computer", "is_active": false, "is_restricted": false],
+            ["id": "phone", "type": "Smartphone", "is_active": false, "is_restricted": false],
+            ["id": "tv", "type": "TV", "is_restricted": true],
+        ]])
+        XCTAssertEqual(SpotifyAccount.fallbackDevice(devices), "phone")
+        XCTAssertNil(SpotifyAccount.fallbackDevice(try JSONSerialization.data(withJSONObject: ["devices": []])))
+    }
 }

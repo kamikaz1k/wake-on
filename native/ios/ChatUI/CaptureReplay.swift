@@ -108,8 +108,20 @@ struct CaptureReplay {
         apply(line)
     }
 
-    /// Marks whatever is still streaming as finished.
-    mutating func finish() { finishMessage() }
+    /// Marks whatever is still streaming as finished. An app Pixie opened after the call
+    /// (Spotify, YouTube, Maps) with no "opened" event was opened all the same: iOS confirms only
+    /// once the other app has the screen, and by then Pixie may already be suspended or closed,
+    /// so the confirmation is never written (2026-11-28: a play step stuck on "Opening").
+    mutating func finish() {
+        finishMessage()
+        let unconfirmed = Set(tools.values.filter { $0.tool.name.hasPrefix("open_in_") && $0.tool.state == .running }.map(\.id))
+        for key in tools.keys where unconfirmed.contains(tools[key]!.id) {
+            updateTool(key) {
+                $0.state = .done
+                $0.result = "Opened; \(Agent.name) was in the background before iOS confirmed it"
+            }
+        }
+    }
 
     /// The steps added since the last call, to apply right away.
     mutating func takeNewSteps() -> [ChatStep] {
@@ -178,6 +190,7 @@ struct CaptureReplay {
         case "app.spotify_opened":
             let outcome = e["outcome"] as? String ?? ""
             let result = switch outcome {
+            case "api": "Played through Spotify's API, without leaving \(Agent.name)"
             case "universal_link": "Opened in Spotify (open.spotify.com link)"
             case "app_link": "Opened in Spotify (spotify: link)"
             case "notification": "Wake On was in the background: posted a notification to tap"

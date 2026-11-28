@@ -184,6 +184,53 @@ final class SpotifyAccount: ObservableObject {
         }
     }
 
+    /// What Spotify's play endpoint needs for a `spotify:<kind>:<id>` link: a track or episode
+    /// plays by itself, an album, playlist, artist or show from its start. Nil for a search.
+    nonisolated static func playBody(_ uri: String) -> [String: Any]? {
+        let parts = uri.split(separator: ":")
+        guard parts.count == 3, parts[0] == "spotify" else { return nil }
+        switch parts[1] {
+        case "track", "episode": return ["uris": [uri]]
+        case "album", "playlist", "artist", "show": return ["context_uri": uri]
+        default: return nil
+        }
+    }
+
+    /// The device to play on when none is active: this iPhone's Spotify if it's listed (open,
+    /// even in the background), else any listed device.
+    nonisolated static func fallbackDevice(_ devices: Data) -> String? {
+        let list = ((try? JSONSerialization.jsonObject(with: devices)) as? [String: Any])?["devices"] as? [[String: Any]] ?? []
+        let usable = list.filter { $0["is_restricted"] as? Bool != true && $0["id"] is String }
+        let phone = usable.first { ($0["type"] as? String)?.lowercased() == "smartphone" }
+        return (phone ?? usable.first)?["id"] as? String
+    }
+
+    /// Plays a Spotify link without opening Spotify: on the active device, or on this phone's
+    /// Spotify (or another listed device) when nothing is active. `.noActiveDevice` when
+    /// Spotify isn't open anywhere, so the caller opens the app instead.
+    nonisolated static func play(_ uri: String) async -> Outcome {
+        guard let body = playBody(uri) else { return .failed("not playable") }
+        do {
+            var (status, data) = try await api("PUT", "/v1/me/player/play", body: body)
+            var result = outcome(status: status, body: data)
+            if result == .noActiveDevice {
+                let (_, devices) = try await api("GET", "/v1/me/player/devices")
+                if let device = fallbackDevice(devices),
+                   let id = device.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+                    (status, data) = try await api("PUT", "/v1/me/player/play?device_id=\(id)", body: body)
+                    result = outcome(status: status, body: data)
+                }
+            }
+            VoiceSessionController.appLog("spotify_play status=\(status) outcome=\(result)")
+            return result
+        } catch SpotifyTokens.Missing.signedOut {
+            return .signedOut
+        } catch {
+            VoiceSessionController.appLog("spotify_play error=\(error.localizedDescription)")
+            return .failed(error.localizedDescription)
+        }
+    }
+
     /// Posts a notification when a command sent after the call didn't work.
     nonisolated static func notify(_ outcome: Outcome) {
         guard let text = outcome.notice else { return }
@@ -196,13 +243,18 @@ final class SpotifyAccount: ObservableObject {
     // MARK: Requests
 
     /// A Web API request with a fresh access token; refreshes and retries once on 401.
-    nonisolated static func api(_ method: String, _ path: String) async throws -> (Int, Data) {
+    nonisolated static func api(_ method: String, _ path: String, body: [String: Any]? = nil) async throws -> (Int, Data) {
         var tokens = try await SpotifyTokens.fresh()
         for attempt in 0..<2 {
             var request = URLRequest(url: URL(string: "https://api.spotify.com" + path)!)
             request.httpMethod = method
             request.setValue("Bearer \(tokens.access)", forHTTPHeaderField: "Authorization")
-            if method != "GET" { request.setValue("0", forHTTPHeaderField: "Content-Length") }
+            if let body {
+                request.httpBody = try JSONSerialization.data(withJSONObject: body)
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            } else if method != "GET" {
+                request.setValue("0", forHTTPHeaderField: "Content-Length")
+            }
             request.timeoutInterval = 10
             let (data, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
