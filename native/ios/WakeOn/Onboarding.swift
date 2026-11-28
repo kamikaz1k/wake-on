@@ -21,6 +21,9 @@ enum Onboarding {
         let icon: String
         /// The tools this prompt shows off.
         let tools: [String]
+        /// An app's own icon from the asset catalog (Spotify's, unchanged, per its brand
+        /// guidelines), shown instead of the SF Symbol so it's clear which app it uses.
+        var brandIcon: String? = nil
     }
 
     static let starters: [Starter] = [
@@ -31,7 +34,8 @@ enum Onboarding {
         Starter(text: "What's on my calendar tomorrow?", icon: "calendar", tools: ["calendar"]),
         Starter(text: "Remind me to call Mom at 6 p.m.", icon: "checklist", tools: ["reminders"]),
         Starter(text: "Call Mom", icon: "phone", tools: ["contacts"]),
-        Starter(text: "Play a song by Fleetwood Mac", icon: "music.note", tools: ["play_spotify"]),
+        Starter(text: "Play a song by Fleetwood Mac on Spotify", icon: "music.note", tools: ["play_spotify"], brandIcon: "SpotifyIcon"),
+        Starter(text: "Skip to the next song on Spotify", icon: "forward", tools: ["control_media"], brandIcon: "SpotifyIcon"),
         Starter(text: "Find a video on how to tie a tie", icon: "play.rectangle", tools: ["play_youtube"]),
         Starter(text: "Pause the music", icon: "playpause", tools: ["control_media"]),
         Starter(text: "Turn the volume down", icon: "speaker.wave.2", tools: ["set_volume"]),
@@ -379,8 +383,16 @@ struct OnboardingView: View {
                 VStack(spacing: 10) {
                     ForEach(Onboarding.starters, id: \.text) { starter in
                         Button { voice.start(trigger: "onboarding", prompt: starter.text) } label: {
-                            Label(starter.text, systemImage: starter.icon)
-                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Label {
+                                Text(starter.text)
+                            } icon: {
+                                if let brand = starter.brandIcon {
+                                    Image(brand).resizable().scaledToFit().frame(width: 20, height: 20)
+                                } else {
+                                    Image(systemName: starter.icon)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.vertical, 6)
                         }
                         .buttonStyle(.bordered)
