@@ -35,7 +35,6 @@ enum Onboarding {
         Starter(text: "Remind me to call Mom at 6 p.m.", icon: "checklist", tools: ["reminders"]),
         Starter(text: "Call Mom", icon: "phone", tools: ["contacts"]),
         Starter(text: "Play a song by Fleetwood Mac on Spotify", icon: "music.note", tools: ["play_spotify"], brandIcon: "SpotifyIcon"),
-        Starter(text: "Skip to the next song on Spotify", icon: "forward", tools: ["control_media"], brandIcon: "SpotifyIcon"),
         Starter(text: "Find a video on how to tie a tie", icon: "play.rectangle", tools: ["play_youtube"]),
         Starter(text: "Pause the music", icon: "playpause", tools: ["control_media"]),
         Starter(text: "Turn the volume down", icon: "speaker.wave.2", tools: ["set_volume"]),
