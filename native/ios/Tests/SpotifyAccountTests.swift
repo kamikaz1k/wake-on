@@ -98,3 +98,46 @@ final class PlaybackStepsTests: XCTestCase {
                        "Searched the web, searched Spotify")
     }
 }
+
+/// What happens after hanging up (a skip, opening Spotify) updates the step that asked for it,
+/// so "Call ended" stays the last line of the chat (2026-11-28).
+@MainActor
+final class AfterCallStepTests: XCTestCase {
+    private func line(_ t: Double, _ source: String, _ event: [String: Any]) -> CapturedCall.Line {
+        CapturedCall.Line(t: t, source: source, event: event)
+    }
+
+    private func items(_ lines: [CapturedCall.Line]) -> [ChatItem] {
+        ChatTranscript(steps: CaptureReplay(lines: lines, rawEvents: false).steps, startedAt: Date()).items
+    }
+
+    private func call(_ name: String, _ args: String, kind: [String: Any], output: String) -> [CapturedCall.Line] {
+        [line(1, "server", ["type": "response.event", "delegation_id": "d", "event": ["type": "response.output_item.added", "item": ["type": "function_call", "id": "fc", "call_id": "c", "name": name]]]),
+         line(1.1, "server", ["type": "response.event", "delegation_id": "d", "event": ["type": "response.output_item.done", "item": ["type": "function_call", "id": "fc", "call_id": "c", "name": name, "arguments": args]]]),
+         line(1.2, "app", ["type": "app.tool_call", "name": name, "call_id": "c", "action": kind, "output": output])]
+    }
+
+    func testSkipResultMovesIntoTheStepAndCallEndedIsLast() throws {
+        let all = items(call("control_media", #"{"action":"next"}"#, kind: ["kind": "media", "command": "next"], output: "Sending next")
+            + [line(2, "app", ["type": "app.call_ended", "reason": "close_requested", "media_pending": "next"]),
+               line(2.8, "app", ["type": "app.media_command", "command": "next", "via": "spotify"])])
+        guard case let .marker(text, style) = try XCTUnwrap(all.last).kind else { return XCTFail("last row isn't a marker") }
+        XCTAssertTrue(text.hasPrefix("Call ended"))
+        XCTAssertEqual(style, .ending)
+        let tools = all.compactMap { item -> ChatItem.Tool? in if case let .tool(tool) = item.kind { tool } else { nil } }
+        XCTAssertEqual(tools.count, 1)
+        XCTAssertEqual(tools.first.map(ChatToolSteps.label), "Skipped to the next track in Spotify")
+    }
+
+    func testSpotifyOpenMovesIntoThePlayStep() throws {
+        let all = items(call("play_spotify", #"{"title":"Song by A","spotify_url":"https://open.spotify.com/track/1","query":"q"}"#,
+                             kind: ["kind": "spotify"], output: "Opening")
+            + [line(2, "app", ["type": "app.call_ended", "reason": "close_requested", "spotify_pending": true]),
+               line(2.5, "app", ["type": "app.spotify_open", "title": "Song by A", "app_url": "spotify:track:1", "web_url": "https://open.spotify.com/track/1"]),
+               line(2.6, "app", ["type": "app.spotify_opened", "outcome": "universal_link"])])
+        guard case .marker = try XCTUnwrap(all.last).kind else { return XCTFail("last row isn't a marker") }
+        let tools = all.compactMap { item -> ChatItem.Tool? in if case let .tool(tool) = item.kind { tool } else { nil } }
+        XCTAssertEqual(tools.map(ChatToolSteps.label), ["Playing Song by A in Spotify"])
+        XCTAssertEqual(tools.first?.sources.first?.url, "https://open.spotify.com/track/1")
+    }
+}

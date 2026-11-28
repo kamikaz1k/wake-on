@@ -60,7 +60,7 @@ final class MapsOpenerTests: XCTestCase {
         XCTAssertEqual(tools.map(\.state), [.done, .done])
         XCTAssertEqual(tools[1].result, "Opened in Google Maps (google.com/maps link)")
         XCTAssertEqual(tools[1].sources, [.init(title: "Demetres", url: web)])
-        XCTAssertTrue(items.contains { $0.kind == .marker("Call ended · 0:04 · ended to open Google Maps", .system) })
+        XCTAssertTrue(items.contains { $0.kind == .marker("Call ended · 0:04 · ended to open Google Maps", .ending) })
     }
 
     func testShowModeEmbedsAMapAndTheCallGoesOn() throws {

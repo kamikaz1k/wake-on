@@ -82,6 +82,10 @@ struct CaptureReplay {
     private var answerArrived = false
     private var answerTimingPending = false
     private var tools: [String: (id: String, tool: ChatItem.Tool)] = [:]
+    /// The in-call step that asked for something done after hanging up (open Spotify, skip a
+    /// track…), by action kind. What happened after the call updates that step instead of
+    /// adding one below "Call ended", so the chat ends with the call (2026-11-28).
+    private var handoff: [String: String] = [:]
     /// Web search rows per delegation, to attach the answer and its sources.
     private var searches: [String: [String]] = [:]
 
@@ -154,6 +158,7 @@ struct CaptureReplay {
                 ChatItem.Place(title: action["title"] as? String ?? "", embedURL: embed, webURL: web)
             } else { nil }
             let page = action["kind"] as? String == "browser" ? BrowserPage.from(output: e["output"] as? String ?? "") : nil
+            if let kind = action["kind"] as? String, ["spotify", "youtube", "map", "media"].contains(kind) { handoff[kind] = callID }
             updateTool(callID) {
                 $0.result = e["output"] as? String
                 $0.state = .done
@@ -162,14 +167,14 @@ struct CaptureReplay {
             }
         case "app.call_ended":
             finishMessage()
-            marker(endNote(e, at: line.t))
+            marker(endNote(e, at: line.t), .ending)
         case "app.spotify_open":
             let title = e["title"] as? String ?? "Spotify"
             var tool = ChatItem.Tool(name: "open_in_spotify",
                                     arguments: [title, e["app_url"] as? String].compactMap { $0 }.joined(separator: "\n"),
                                     result: nil, state: .running)
             if let web = e["web_url"] as? String { tool.sources = [.init(title: title, url: web)] }
-            addTool("spotify-open", tool)
+            afterCall("spotify", "spotify-open", tool)
         case "app.spotify_opened":
             let outcome = e["outcome"] as? String ?? ""
             let result = switch outcome {
@@ -185,7 +190,7 @@ struct CaptureReplay {
                                     arguments: [title, e["web_url"] as? String].compactMap { $0 }.joined(separator: "\n"),
                                     result: nil, state: .running)
             if let web = e["web_url"] as? String { tool.sources = [.init(title: title, url: web)] }
-            addTool("youtube-open", tool)
+            afterCall("youtube", "youtube-open", tool)
         case "app.youtube_opened":
             let outcome = e["outcome"] as? String ?? ""
             let result = switch outcome {
@@ -204,7 +209,7 @@ struct CaptureReplay {
                                         .compactMap { $0 }.joined(separator: "\n"),
                                     result: nil, state: .running)
             if let web = e["web_url"] as? String { tool.sources = [.init(title: title, url: web)] }
-            addTool("map-open", tool)
+            afterCall("map", "map-open", tool)
         case "app.map_opened":
             let outcome = e["outcome"] as? String ?? ""
             let result = switch outcome {
@@ -238,8 +243,8 @@ struct CaptureReplay {
             case let other where other.hasPrefix("spotify "): "Spotify didn't respond (\(other.dropFirst(8)))"
             default: "Sent to whatever is playing"
             }
-            addTool("media-\(line.t)", .init(name: "media_control", arguments: command,
-                                             result: result, state: failed ? .failed : .done))
+            afterCall("media", "media-\(line.t)", .init(name: "media_control", arguments: command,
+                                                     result: result, state: failed ? .failed : .done))
         default:
             break
         }
@@ -371,6 +376,14 @@ struct CaptureReplay {
         tools[key] = (id, tool)
         lastRow = id
         script.run { $0.append(ChatItem(id: id, kind: .tool(tool))) }
+    }
+
+    /// Something done after the call: becomes the in-call step that asked for it (under `key`
+    /// too, for later updates), or a new step when there was none (older captures, demos).
+    private mutating func afterCall(_ kind: String, _ key: String, _ tool: ChatItem.Tool) {
+        guard let step = handoff.removeValue(forKey: kind), let entry = tools[step] else { return addTool(key, tool) }
+        tools[key] = entry
+        updateTool(key) { $0 = tool }
     }
 
     private mutating func updateTool(_ key: String, _ change: (inout ChatItem.Tool) -> Void) {

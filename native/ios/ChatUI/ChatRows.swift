@@ -16,6 +16,8 @@ struct ChatToolRow: View {
 }
 
 struct ChatMarkerRow: View {
+    /// Extra space above "Call ended", so it doesn't read as part of the last tool step.
+    static let endingGap: CGFloat = 16
     let text: String
     let style: ChatItem.MarkerStyle
 
@@ -32,6 +34,12 @@ struct ChatMarkerRow: View {
                 .font(.caption)
                 .foregroundStyle(style == .error ? Color.red : Color.secondary)
                 .frame(maxWidth: .infinity)
+        case .ending:
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.top, ChatMarkerRow.endingGap)
         }
     }
 }

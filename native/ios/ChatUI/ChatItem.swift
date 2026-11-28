@@ -7,7 +7,8 @@ struct ChatItem: Identifiable, Equatable {
     enum Speaker: String { case user = "You", lobby = "Lobby" }
     enum TextState: Equatable { case streaming, done, cutOff }
     enum ToolState: String, Equatable { case requested, running, done, failed }
-    enum MarkerStyle: Equatable { case system, separator, error }
+    /// `ending`: "Call ended", set a little apart from the last step above it.
+    enum MarkerStyle: Equatable { case system, separator, error, ending }
 
     struct Source: Equatable, Hashable { var title: String; var url: String }
 
