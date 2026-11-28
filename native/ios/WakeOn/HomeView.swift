@@ -376,17 +376,14 @@ struct LiveCallScreen: View {
     @ObservedObject var transcript: ChatTranscript
     let visualizer: VoiceVisualizer
     var orbSpace: Namespace.ID?
-    /// The black panel fades in while the orb flies up from the start button.
-    @State private var panelShown = false
 
     var body: some View {
         VStack(spacing: 0) {
             orb
                 .frame(height: 180)
                 .frame(maxWidth: .infinity)
-                .background(Color.black.opacity(panelShown ? 1 : 0), in: RoundedRectangle(cornerRadius: 20))
+                // On the page's own background, light or dark, as on Home (no black panel).
                 .padding(.horizontal)
-                .onAppear { withAnimation(.easeOut(duration: 0.4)) { panelShown = true } }
             ConnectionBanner(state: voice.connection)
             ChatTranscriptView(items: transcript.items, call: transcript.call, showsHeader: false)
                 .accessibilityIdentifier("live-chat")
@@ -405,13 +402,9 @@ struct LiveCallScreen: View {
                 .accessibilityIdentifier("live-mute")
             }
             if #available(iOS 26.0, *) {
-                // Plain text between the two buttons, not a third glass button.
-                ToolbarSpacer(.flexible, placement: .bottomBar)
-                ToolbarItem(placement: .bottomBar) { status }
-                    .sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.flexible, placement: .bottomBar)
             } else {
-                ToolbarItem(placement: .status) { status }
+                ToolbarItem(placement: .bottomBar) { Spacer() }
             }
             ToolbarItem(placement: .bottomBar) {
                 Button("End Call", systemImage: "phone.down.fill", role: .destructive) { voice.stop() }
@@ -424,13 +417,6 @@ struct LiveCallScreen: View {
         // under it jumped 36 pt in one frame (2026-11-27).
         .animation(.easeInOut(duration: 0.25), value: voice.connection)
         .navigationBarTitleDisplayMode(.inline)
-    }
-
-    private var status: some View {
-        // A set width: the toolbar otherwise sizes it to almost nothing ("De…").
-        Text(voice.phase == .ending ? "Ending…" : voice.status)
-            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-            .frame(width: 190)
     }
 
     @ViewBuilder private var orb: some View {
