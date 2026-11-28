@@ -390,12 +390,47 @@ struct LiveCallScreen: View {
             ConnectionBanner(state: voice.connection)
             ChatTranscriptView(items: transcript.items, call: transcript.call, showsHeader: false)
                 .accessibilityIdentifier("live-chat")
-            controls
+            if let error = voice.error {
+                Text(error).foregroundStyle(.red).font(.footnote).padding(.horizontal).padding(.vertical, 6)
+            }
+        }
+        // The same bottom bar as a chat in Chat History, laid out like a phone call: mute on the
+        // left where Delete is, hang up on the right where Resume Chat is.
+        .toolbar {
+            ToolbarItem(placement: .bottomBar) {
+                Button(voice.muted ? "Unmute" : "Mute", systemImage: voice.muted ? "mic.slash.fill" : "mic.fill") {
+                    voice.toggleMute()
+                }
+                .disabled(voice.phase == .ending)
+                .accessibilityIdentifier("live-mute")
+            }
+            if #available(iOS 26.0, *) {
+                // Plain text between the two buttons, not a third glass button.
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+                ToolbarItem(placement: .bottomBar) { status }
+                    .sharedBackgroundVisibility(.hidden)
+                ToolbarSpacer(.flexible, placement: .bottomBar)
+            } else {
+                ToolbarItem(placement: .status) { status }
+            }
+            ToolbarItem(placement: .bottomBar) {
+                Button("End Call", systemImage: "phone.down.fill", role: .destructive) { voice.stop() }
+                    .tint(.red)
+                    .disabled(voice.phase == .ending)
+                    .accessibilityIdentifier("simple-end")
+            }
         }
         // On the stack, not the banner: scoped to the banner, only it animated and the transcript
         // under it jumped 36 pt in one frame (2026-11-27).
         .animation(.easeInOut(duration: 0.25), value: voice.connection)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var status: some View {
+        // A set width: the toolbar otherwise sizes it to almost nothing ("De…").
+        Text(voice.phase == .ending ? "Ending…" : voice.status)
+            .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            .frame(width: 190)
     }
 
     @ViewBuilder private var orb: some View {
@@ -404,28 +439,6 @@ struct LiveCallScreen: View {
         } else {
             visualizer
         }
-    }
-
-    private var controls: some View {
-        VStack(spacing: 8) {
-            if let error = voice.error { Text(error).foregroundStyle(.red).font(.footnote) }
-            HStack {
-                Button(voice.muted ? "Unmute" : "Mute", systemImage: voice.muted ? "mic.slash.fill" : "mic.fill") {
-                    voice.toggleMute()
-                }
-                .disabled(voice.phase == .ending)
-                Spacer()
-                Text(voice.phase == .ending ? "Ending…" : voice.status)
-                    .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                Button("End", systemImage: "phone.down.fill", role: .destructive) { voice.stop() }
-                    .disabled(voice.phase == .ending)
-                    .accessibilityIdentifier("simple-end")
-            }
-            .buttonStyle(.bordered)
-        }
-        .padding(.horizontal).padding(.vertical, 10)
-        .background(.bar)
     }
 }
 

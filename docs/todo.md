@@ -11,6 +11,9 @@ Ideas and follow-ups not started yet. Things built but not yet checked on the ph
   purpose string (today's string only covers WebRTC referencing the camera), the privacy policy
   and App Store privacy labels (photos would become collected data), and how a picture shows in
   the chat history.
+- **Connect Spotify during onboarding.** A setup step that offers Settings › Music › Connect
+  Spotify (with the "use email, not Facebook" tip), so playback control works from the first
+  call. For now Spotify only shows on "Things to try", with the Spotify icon.
 - **MCP integration.** Let Pixie use MCP servers (the user's own tools and data) as tools in a
   call. Open questions: which servers and how they're added (URL plus auth in Settings), whether
   calls go from the phone or through the Pixie server, OAuth for remote servers, and showing MCP
