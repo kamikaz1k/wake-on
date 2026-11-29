@@ -21,6 +21,11 @@ Ideas and follow-ups not started yet. Things built but not yet checked on the ph
 
 ## Follow-ups
 
+- **Known bug: playback commands in a new call.** With Spotify playing, "play the next track" in a
+  fresh chat got "Sure." three times and was never delegated, though the voice model has the
+  rule (phone, 2026-11-28). Likely cause: nothing tells it music is playing. Ideas, not started:
+  tell both models what Spotify is playing at call start (Web API, sent mid-call so the call
+  doesn't wait), or have the app act on a clear playback command the model didn't delegate.
 - Spotify API play (no app switch) is still untried on the phone. A pick from "Which one?" was
   once not played because the voice model said "Got it." without delegating; since 2026-11-28 its
   instructions say a pick must be delegated (`LiveVoiceConfig.choiceInstructions`), not yet
