@@ -40,8 +40,9 @@ struct ListenerSettings: Equatable {
         defaults.set(settingsVersion, forKey: versionKey)
     }
 
-    static var current: ListenerSettings {
-        let defaults = UserDefaults.standard
+    static var current: ListenerSettings { current(.standard) }
+
+    static func current(_ defaults: UserDefaults) -> ListenerSettings {
         func value(_ key: String, _ fallback: Bool = true) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         return ListenerSettings(shareAudio: value(Key.shareAudio), autoResume: value(Key.autoResume),
                                 builtInMicrophone: value(Key.builtInMicrophone),

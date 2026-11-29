@@ -1030,10 +1030,11 @@ final class VoiceSessionController: ObservableObject {
             let credential = callCredential
             Task { @MainActor in
                 let warnings = AppWarnings.current()
+                let settings = FeedbackSettings.current(trigger: self.callTrigger)
                 self.log("feedback warnings=\(warnings.count)")
                 let result = await Feedback.send(feedback: arguments["feedback"] as? String ?? "",
                                                  context: arguments["context"] as? String ?? "", credential: credential,
-                                                 warnings: warnings)
+                                                 warnings: warnings, settings: settings)
                 self.completeFunctionCall(name: name, callID: callID, arguments: arguments, result: result,
                                           action: ["kind": "feedback", "sent": result == Feedback.sentText])
             }

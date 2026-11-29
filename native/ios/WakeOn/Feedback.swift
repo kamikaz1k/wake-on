@@ -3,6 +3,7 @@ import Contacts
 import CoreLocation
 import EventKit
 import Foundation
+import UIKit
 
 /// Pixie's send_feedback tool: when the user asks, their feedback about Pixie (a bug, something
 /// it got wrong, an idea) goes to the Pixie server for the developer to review
@@ -43,15 +44,17 @@ enum Feedback {
 
     static var build: String { AppBuild.text }
 
-    static func body(feedback: String, context: String, app: String = build, warnings: [String] = []) -> [String: Any] {
+    static func body(feedback: String, context: String, app: String = build, warnings: [String] = [],
+                     settings: [String] = []) -> [String: Any] {
         ["feedback": feedback.trimmingCharacters(in: .whitespacesAndNewlines),
-         "context": context.trimmingCharacters(in: .whitespacesAndNewlines), "app": app, "warnings": warnings]
+         "context": context.trimmingCharacters(in: .whitespacesAndNewlines), "app": app, "warnings": warnings,
+         "settings": settings]
     }
 
     /// Keeps a copy on the iPhone, then sends it with an invite code. Returns the tool's output.
     static func send(feedback: String, context: String, credential: String?, server: URL? = LobbyServer.url,
-                     warnings: [String] = []) async -> String {
-        let body = body(feedback: feedback, context: context, warnings: warnings)
+                     warnings: [String] = [], settings: [String] = []) async -> String {
+        let body = body(feedback: feedback, context: context, warnings: warnings, settings: settings)
         guard !(body["feedback"] as? String ?? "").isEmpty else { return emptyText }
         keep(body)
         guard let credential, LobbyServer.isInviteCode(credential), let server,
@@ -82,6 +85,47 @@ enum Feedback {
         } else {
             try? line.write(to: url)
         }
+    }
+}
+
+/// Pixie's own settings when feedback is sent, so a report like "Siri keeps taking over Hey
+/// Pixie calls" comes with how listening was set up. Siri's own settings aren't readable by apps.
+enum FeedbackSettings {
+    struct State {
+        var listening = false
+        var trigger = ""
+        var defaults: UserDefaults = .standard
+        var system = ""
+        var device = ""
+    }
+
+    static func list(_ state: State) -> [String] {
+        let d = state.defaults
+        func on(_ key: String, _ fallback: Bool = true) -> String { (d.object(forKey: key) as? Bool ?? fallback) ? "on" : "off" }
+        let listener = ListenerSettings.current(d)
+        var lines = [
+            "Hey Pixie: \(state.listening ? "listening" : "off")",
+            "Start a call on Hey Pixie: \(listener.talkOnWake ? "on" : "off")",
+            "Listener: share audio \(listener.shareAudio ? "on" : "off"), resume \(listener.autoResume ? "on" : "off"), "
+                + "iPhone mic \(listener.builtInMicrophone ? "on" : "off"), full sound \(listener.fullSoundForOthers ? "on" : "off")",
+            "Check in after: \(Int(d.object(forKey: VoiceSessionController.idleSecondsKey) as? Double ?? 10)) s",
+            "Thinking sound: \(on(ThinkingSound.enabledKey))",
+            "Browser: \(on(BrowserTool.enabledKey))",
+            "Contacts: \(on(PixieContacts.enabledKey))",
+            "Spotify: \(d.bool(forKey: SpotifyAccount.connectedKey) ? "connected" : "not connected")",
+            "Voice: \(d.string(forKey: LiveVoiceConfig.voiceKey) ?? "marin")",
+        ]
+        if !state.trigger.isEmpty { lines.append("Call started by: \(state.trigger)") }
+        if !state.system.isEmpty { lines.append("iOS \(state.system), \(state.device)") }
+        return lines
+    }
+
+    @MainActor static func current(trigger: String) -> [String] {
+        var machine = utsname()
+        uname(&machine)
+        let device = withUnsafeBytes(of: &machine.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        return list(State(listening: WakeController.shared.enabled, trigger: trigger,
+                          system: UIDevice.current.systemVersion, device: device))
     }
 }
 

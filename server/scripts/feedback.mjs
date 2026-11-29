@@ -21,5 +21,6 @@ for (const key of keys) {
   console.log(`  ${f.feedback}`);
   if (f.context) console.log(`  Pixie's note: ${f.context}`);
   if (f.warnings?.length) console.log(`  App warnings: ${f.warnings.join("; ")}`);
+  if (f.settings?.length) console.log(`  Settings: ${f.settings.join("; ")}`);
   console.log();
 }

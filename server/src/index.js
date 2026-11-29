@@ -296,10 +296,11 @@ async function reportUsage(request, env, ctx) {
 export const FEEDBACK_DAILY = 20;
 const MAX_FEEDBACK = 2000;
 const MAX_WARNINGS = 12;
+const MAX_SETTINGS = 24;
 const FEEDBACK_DAYS = 365;
 
 /** Feedback a person asked Pixie to send: their words, Pixie's note on what happened, the
- * app's build and the warnings the app was showing. Kept a year for review (`scripts/feedback.mjs`); a few a day per person. */
+ * app's build, the warnings the app was showing and its settings ("Hey Pixie: listening"). Kept a year for review (`scripts/feedback.mjs`); a few a day per person. */
 async function saveFeedback(request, env) {
   const code = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
   if (!code) return error(401, "missing_code", PROBLEMS.invalid_code);
@@ -321,7 +322,10 @@ async function saveFeedback(request, env) {
   // What the app was warning about when it was sent ("Weak connection", "Voice note waiting").
   const warnings = (Array.isArray(body?.warnings) ? body.warnings : []).slice(0, MAX_WARNINGS)
     .map((w) => String(w).trim().slice(0, 200)).filter(Boolean);
-  const entry = { at: at.toISOString(), name: check.name, feedback, context: text("context", MAX_FEEDBACK), app: text("app", 200), warnings };
+  // Pixie's own settings at the time ("Hey Pixie: listening", "Call started by: wake_word").
+  const settings = (Array.isArray(body?.settings) ? body.settings : []).slice(0, MAX_SETTINGS)
+    .map((s) => String(s).trim().slice(0, 120)).filter(Boolean);
+  const entry = { at: at.toISOString(), name: check.name, feedback, context: text("context", MAX_FEEDBACK), app: text("app", 200), warnings, settings };
   const id = crypto.randomUUID().slice(0, 8);
   await Promise.all([
     env.USAGE.put(`feedback:${entry.at}:${check.name}:${id}`, JSON.stringify(entry), { expirationTtl: FEEDBACK_DAYS * 24 * 3600 }),

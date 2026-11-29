@@ -25,6 +25,29 @@ final class FeedbackTests: XCTestCase {
         XCTAssertEqual(body["app"] as? String, "1.0 (7)")
     }
 
+    /// Feedback says how Pixie was set up (a report that Siri takes over Hey Pixie calls came
+    /// with none of it, 2026-11-28).
+    func testFeedbackCarriesPixiesSettings() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "FeedbackSettingsTests"))
+        defaults.removePersistentDomain(forName: "FeedbackSettingsTests")
+        defaults.set(true, forKey: ListenerSettings.Key.talkOnWake)
+        defaults.set(false, forKey: ListenerSettings.Key.shareAudio)
+        defaults.set(5.0, forKey: VoiceSessionController.idleSecondsKey)
+        defaults.set(true, forKey: SpotifyAccount.connectedKey)
+        let lines = FeedbackSettings.list(.init(listening: true, trigger: "wake_word", defaults: defaults,
+                                                system: "26.1", device: "iPhone18,1"))
+        XCTAssertTrue(lines.contains("Hey Pixie: listening"))
+        XCTAssertTrue(lines.contains("Start a call on Hey Pixie: on"))
+        XCTAssertTrue(lines.contains { $0.hasPrefix("Listener: share audio off, resume on") })
+        XCTAssertTrue(lines.contains("Check in after: 5 s"))
+        XCTAssertTrue(lines.contains("Spotify: connected"))
+        XCTAssertTrue(lines.contains("Call started by: wake_word"))
+        XCTAssertTrue(lines.contains("iOS 26.1, iPhone18,1"))
+        let body = Feedback.body(feedback: "Siri takes over", context: "", settings: lines)
+        XCTAssertEqual(body["settings"] as? [String], lines)
+        XCTAssertLessThanOrEqual(lines.count, 24, "the server keeps at most 24")
+    }
+
     func testEmptyFeedbackIsNotSent() async {
         let result = await Feedback.send(feedback: "   ", context: "", credential: nil, server: nil)
         XCTAssertEqual(result, Feedback.emptyText)

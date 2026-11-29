@@ -1,6 +1,6 @@
 # Pixie privacy policy
 
-Last updated: November 27, 2026 (app version on server requests)
+Last updated: November 28, 2026 (Pixie's settings sent with feedback)
 
 Pixie is a voice assistant for iPhone. This page explains what
 the app does with your information. In short: your voice goes to OpenAI only while you're
@@ -109,7 +109,9 @@ If you ask Pixie to send feedback (for example "tell the developer the map was w
 app sends the Pixie server your feedback as Pixie heard it, Pixie's short note on what it was
 about, the app's version, the name your invite code was made for, and any warnings the app was
 showing at the time (for example "Weak call connection", "Low Power Mode on", or that a
-permission is turned off), so problems can be traced. The developer reads
+permission is turned off), and Pixie's own settings (for example whether "Hey Pixie" was
+listening, how the call was started, the check-in delay, whether Spotify is connected, and your
+iOS version and iPhone model), so problems can be traced. The developer reads
 it to fix and improve Pixie. It is kept for a year and then deleted. Nothing is sent unless
 you ask, and no audio or full transcript goes with it. Feedback is only sent from calls with
 an invite code; with your own OpenAI key it stays on your iPhone. A copy is always kept on
