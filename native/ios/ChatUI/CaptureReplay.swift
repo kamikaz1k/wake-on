@@ -111,7 +111,7 @@ struct CaptureReplay {
     /// Marks whatever is still streaming as finished. An app Pixie opened after the call
     /// (Spotify, YouTube, Maps) with no "opened" event was opened all the same: iOS confirms only
     /// once the other app has the screen, and by then Pixie may already be suspended or closed,
-    /// so the confirmation is never written (2026-11-28: a play step stuck on "Opening").
+    /// so the confirmation may never be written.
     mutating func finish() {
         finishMessage()
         let unconfirmed = Set(tools.values.filter { $0.tool.name.hasPrefix("open_in_") && $0.tool.state == .running }.map(\.id))
