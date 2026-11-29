@@ -125,8 +125,8 @@ final class VoiceSessionController: ObservableObject {
     private var liveSince: Double?
     private var maxCallWarned = false
     private var nudgedAt: Double?
-    /// Pixie has started speaking its check-in since the nudge.
-    private var checkInSpoken = false
+    /// When Pixie's check-in ("Anything else?") first arrived since the nudge.
+    private var checkInHeardAt: Double?
     private var lookingUpSince: Double?
     /// Browser steps waiting on a page; the lookup isn't over while one runs.
     private var browserStepsRunning = 0
@@ -432,7 +432,7 @@ final class VoiceSessionController: ObservableObject {
         liveSince = nil
         maxCallWarned = false
         nudgedAt = nil
-        checkInSpoken = false
+        checkInHeardAt = nil
         browserStepsRunning = 0
         lookingUpSince = nil
         link = CallConnection()
@@ -863,7 +863,7 @@ final class VoiceSessionController: ObservableObject {
             // Words from the user (not just mic noise or echo) answer a check-in.
             if heard.contains(where: \.isLetter) {
                 nudgedAt = nil
-                checkInSpoken = false
+                checkInHeardAt = nil
                 lastUserWordsAt = uptimeSeconds(time)
             }
         case "session.output_transcript.delta":
@@ -881,13 +881,13 @@ final class VoiceSessionController: ObservableObject {
             }
             tracker.noteAssistantTranscript(at: seconds)
             appendTranscript(Agent.speakerID, json["delta"] as? String ?? "")
-            if nudgedAt != nil { checkInSpoken = true }
+            if nudgedAt != nil, checkInHeardAt == nil { checkInHeardAt = seconds }
             // Pixie ends a finished answer with "Anything else?": the same as the idle check-in,
             // so silence after it ends the call and an answer keeps it going.
             if nudgedAt == nil, let line = transcript.last, line.speaker == Agent.speakerID,
                Self.endsWithCheckIn(line.text) {
                 nudgedAt = seconds
-                checkInSpoken = true
+                checkInHeardAt = seconds
                 record("check_in_heard", at: time)
                 log("check-in heard: hanging up after \(Int(Self.checkInSilenceSeconds)) s of silence")
             }
@@ -1515,10 +1515,8 @@ final class VoiceSessionController: ObservableObject {
         let idle = Self.idleSeconds
         guard idle > 0, !goodbyeHeard else { return }
         if let nudged = nudgedAt {
-            // Checked in and still no answer: end shortly after the question, or after the
-            // full silence time if Pixie never asked it.
-            let answered = checkInSpoken ? quiet >= Self.checkInSilenceSeconds : time - nudged >= idle && quiet >= idle
-            guard answered else { return }
+            guard Self.checkInUnanswered(now: time, nudgedAt: nudged, checkInHeardAt: checkInHeardAt,
+                                         lobbyOrLookup: last, userWords: lastUserWordsAt, idle: idle) else { return }
             log(String(format: "ending after no answer to check-in quietMs=%.0f", quiet * 1000))
             stop(reason: "idle")
         } else {
@@ -1575,6 +1573,18 @@ final class VoiceSessionController: ObservableObject {
     /// user last said words, whichever was later. Mic sound alone is not activity.
     nonisolated static func quietSeconds(now: Double, lobbyOrLookup: Double, userWords: Double?) -> Double {
         now - max(lobbyOrLookup, userWords ?? -.infinity)
+    }
+
+    /// Checked in and still no answer: end `checkInSilenceSeconds` after the question, or after
+    /// the full idle time if Pixie never asked it. The question's words arrive a moment before
+    /// its audio, so its silence counts from then at the earliest, never from Pixie's previous
+    /// line (2026-11-28: a call hung up 0.6 s after the check-in arrived, before it was heard).
+    nonisolated static func checkInUnanswered(now: Double, nudgedAt: Double, checkInHeardAt: Double?,
+                                              lobbyOrLookup: Double, userWords: Double?, idle: Double) -> Bool {
+        guard let heard = checkInHeardAt else {
+            return now - nudgedAt >= idle && quietSeconds(now: now, lobbyOrLookup: lobbyOrLookup, userWords: userWords) >= idle
+        }
+        return quietSeconds(now: now, lobbyOrLookup: max(lobbyOrLookup, heard), userWords: userWords) >= checkInSilenceSeconds
     }
 
     enum MaxLengthStep: Equatable { case none, warn, end }

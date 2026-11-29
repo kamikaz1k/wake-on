@@ -46,6 +46,28 @@ final class GoodbyeTests: XCTestCase {
         XCTAssertEqual(VoiceSessionController.quietSeconds(now: 25, lobbyOrLookup: 22, userWords: 20), 3)
     }
 
+    /// The phone, 2026-11-28 (idle 5 s): Pixie's "Got it." ended at 27 s, the check-in was sent
+    /// at 32 s and its words arrived at 32.6 s. The call hung up at 32.6 s, before "Anything
+    /// else?" was heard, because silence was counted from "Got it.".
+    func testCheckInWaitsAfterTheQuestionNotAfterThePreviousLine() {
+        func unanswered(_ now: Double) -> Bool {
+            VoiceSessionController.checkInUnanswered(now: now, nudgedAt: 32, checkInHeardAt: 32.6,
+                                                     lobbyOrLookup: 27, userWords: 25.6, idle: 5)
+        }
+        let wait = VoiceSessionController.checkInSilenceSeconds
+        XCTAssertFalse(unanswered(32.6))
+        XCTAssertFalse(unanswered(32.6 + wait - 0.1))
+        XCTAssertTrue(unanswered(32.6 + wait))
+        // Once its audio plays, Pixie talking moves the clock as before.
+        XCTAssertFalse(VoiceSessionController.checkInUnanswered(now: 36, nudgedAt: 32, checkInHeardAt: 32.6,
+                                                                lobbyOrLookup: 33.5, userWords: nil, idle: 5))
+        // Never asked: the full idle time again after the nudge.
+        XCTAssertFalse(VoiceSessionController.checkInUnanswered(now: 36, nudgedAt: 32, checkInHeardAt: nil,
+                                                                lobbyOrLookup: 27, userWords: nil, idle: 5))
+        XCTAssertTrue(VoiceSessionController.checkInUnanswered(now: 37, nudgedAt: 32, checkInHeardAt: nil,
+                                                               lobbyOrLookup: 27, userWords: nil, idle: 5))
+    }
+
     func testCallsEndAtTheLimitAfterAWarning() {
         let limit = VoiceSessionController.maxCallSeconds
         let warning = VoiceSessionController.maxCallWarningSeconds
