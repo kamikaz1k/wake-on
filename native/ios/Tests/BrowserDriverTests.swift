@@ -61,6 +61,8 @@ final class BrowserDriverTests: XCTestCase {
         XCTAssertTrue(on.tools.contains("browser"))
         XCTAssertTrue(on.backend.contains(BrowserTool.delegationInstructions))
         XCTAssertTrue(on.voice.contains(BrowserTool.voiceInstructions))
+        // A pick from a "Which one?" list must be delegated, not just acknowledged.
+        XCTAssertTrue(on.voice.contains(LiveVoiceConfig.choiceInstructions))
         var config = LiveVoiceConfig()
         config.browser = false
         let off = try parts(config)

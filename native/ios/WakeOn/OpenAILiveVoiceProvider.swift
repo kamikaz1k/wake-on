@@ -41,6 +41,15 @@ struct LiveVoiceConfig {
     all, send them off with "Bye" as above. If you are told the user has gone quiet, check in with \
     one short question, such as "Anything else?"
     """
+    /// A lookup that offers choices ("Which one?") gets the user's answer through the voice
+    /// model, which once just said "Got it." and passed nothing on, so nothing played
+    /// (2026-11-28).
+    static let choiceInstructions = """
+    When a lookup offers the user choices (for example "The Monkees or Smash Mouth?" or a list \
+    on the screen) and the user picks one, delegate the pick right away, saying what was asked \
+    and which choice they picked (for example "Play I'm a Believer by Smash Mouth"). Only a \
+    delegated request acts on it: never just say "Got it" or "Okay" without delegating.
+    """
     var delegationModel = "gpt-6.1-terra"
     var delegationInstructions = """
     You answer questions for a voice assistant. Use web search for anything time-sensitive. \
@@ -182,7 +191,7 @@ struct LiveVoiceConfig {
             responses["tool_choice"] = "auto"
         }
         if let effort = delegationReasoningEffort { responses["reasoning"] = ["effort": effort] }
-        var voiceInstructions = instructions
+        var voiceInstructions = instructions + " " + Self.choiceInstructions
         voiceInstructions += " " + (mediaControl ? MediaControl.voiceInstructions : MediaControl.unavailableInstructions)
         if browser { voiceInstructions += " " + BrowserTool.voiceInstructions }
         if memoryTools { voiceInstructions += " " + Memory.voiceInstructions }

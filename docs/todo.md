@@ -21,10 +21,10 @@ Ideas and follow-ups not started yet. Things built but not yet checked on the ph
 
 ## Follow-ups
 
-- Picking from Pixie's "Which one?" list didn't play anything: the user said "Smash Mouth" and
-  Pixie answered "Got it." without delegating, so `play_spotify` was never called (phone,
-  2026-11-28). The pick may need to reach the backend model, or the voice instructions should
-  say a pick from the list must be delegated. Spotify API play (no app switch) is still untried.
+- Spotify API play (no app switch) is still untried on the phone. A pick from "Which one?" was
+  once not played because the voice model said "Got it." without delegating; since 2026-11-28 its
+  instructions say a pick must be delegated (`LiveVoiceConfig.choiceInstructions`), not yet
+  tried in a call.
 - Memory missed a short list a tester asked Pixie to keep; a later memory search found nothing,
   so it was probably never saved (feedback 2026-11-26, [triage](feedback.md)).
 - Home orb CPU and energy in a Release build (measured only in Debug on the simulator, 16-18%).
