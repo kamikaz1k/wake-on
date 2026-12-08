@@ -39,9 +39,12 @@ enum ShowVisual {
     polish to the content. When there's data worth seeing (a forecast, prices or specs to compare, \
     rankings, numbers over time), make it look like a polished phone widget: a headline card with \
     the key figure large, then rows that show the numbers as shapes, such as a low-to-high bar per \
-    day on a shared scale or a bar per price, with a small icon or emoji per row. Use rounded cards \
-    on a soft background, one accent color, muted secondary text and tabular numbers. For a few \
-    facts or a short list, one clean card is enough. Fit a phone: width 100%, no fixed widths, \
+    day on a shared scale or a bar per price, with a small icon or emoji per row. Match Pixie's own \
+    look: leave the page background transparent (it sits on the app's light or dark background), \
+    use the system font (-apple-system), rounded cards filled with a soft translucent gray \
+    (rgba(120,120,128,0.12)), the iOS blue (#007AFF, #0A84FF in dark mode) as the one accent \
+    color, muted secondary text and tabular numbers. For a few facts or a short list, one clean \
+    card is enough. Fit a phone: width 100%, no fixed widths, \
     readable at 16px, and support light and dark mode with prefers-color-scheme. Inline SVG and \
     CSS are best; you may load libraries from cdn.jsdelivr.net or cdnjs.cloudflare.com. Keep the \
     HTML compact, about 5 KB at most, so it appears quickly. After it is shown, reply in one \
@@ -122,61 +125,73 @@ extension EnvironmentValues {
     }
 }
 
-/// A show_visual row: the page in a small preview, tap to open it full size.
+/// A show_visual row: the page in a preview, tap to open it full size. The chrome stays quiet so
+/// the page reads as part of the chat: a footnote line like the tool rows above it (title, open,
+/// Save as App) and the page on the chat's own background, edged with a hairline.
 struct ChatVisualRow: View {
     let tool: ChatItem.Tool
     let visual: ChatItem.Visual
     @State private var open = false
     @Environment(\.visualSaver) private var saver
+    @Environment(\.chatAnimatedResize) private var announceResize
     @State private var saved = false
+    /// The finished page's own height, so short pages leave no empty space under them.
+    @State private var fitted: CGFloat?
+
+    static let streamingHeight: CGFloat = 280
+    static let heights: ClosedRange<CGFloat> = 120...420
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { open = true } label: {
-                HStack(spacing: 8) {
-                    if visual.complete {
-                        Image(systemName: "rectangle.on.rectangle").foregroundStyle(.tint)
-                    } else {
-                        ProgressView().controlSize(.mini)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Button { open = true } label: {
+                    HStack(spacing: 5) {
+                        if !visual.complete { ProgressView().controlSize(.mini) }
+                        Text(visual.title.isEmpty ? "Visual" : visual.title)
+                            .lineLimit(1)
+                            .shimmering(!visual.complete)
+                        if !visual.complete {
+                            Text(ByteCountFormatter.string(fromByteCount: Int64(visual.html.utf8.count), countStyle: .file))
+                                .monospacedDigit().foregroundStyle(.tertiary)
+                        }
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
                     }
-                    Text(visual.title.isEmpty ? "Visual" : visual.title)
-                        .font(.subheadline.weight(.medium))
-                        .shimmering(!visual.complete)
-                    Spacer()
-                    if !visual.complete {
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(visual.html.utf8.count), countStyle: .file))
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-visual-open")
+                Spacer(minLength: 8)
+                if let saver, visual.complete {
+                    Button {
+                        saved = saver.save(visual)
+                    } label: {
+                        Label(saved ? "Saved" : "Save as App", systemImage: saved ? "checkmark" : "plus.app")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(saved)
+                    .onAppear { saved = saver.isSaved(visual) }
+                    .accessibilityIdentifier("chat-visual-save")
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("chat-visual-open")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
             // The preview doesn't take touches, so the chat scrolls over it; the full view does.
-            VisualWebView(html: visual.html, complete: visual.complete)
-                .frame(height: 280)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .allowsHitTesting(false)
-                .onTapGesture { open = true }
-                .accessibilityIdentifier("chat-visual-preview")
-            if let saver, visual.complete {
-                Button {
-                    saved = saver.save(visual)
-                } label: {
-                    Label(saved ? "Saved to My Apps" : "Save as App", systemImage: saved ? "checkmark" : "plus.app")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(saved)
-                .onAppear { saved = saver.isSaved(visual) }
-                .accessibilityIdentifier("chat-visual-save")
+            VisualWebView(html: visual.html, complete: visual.complete) { height in
+                let height = min(max(height, Self.heights.lowerBound), Self.heights.upperBound)
+                guard height != fitted else { return }
+                announceResize(ChatToolChain.motion)
+                withAnimation(ChatToolChain.motion) { fitted = height }
             }
+            .frame(height: visual.complete ? fitted ?? Self.streamingHeight : Self.streamingHeight)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator, lineWidth: 0.5))
+            .contentShape(Rectangle())
+            .allowsHitTesting(false)
+            .accessibilityIdentifier("chat-visual-preview")
+            .onTapGesture { open = true }
         }
-        .padding(10)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
         .onTapGesture { open = true }
         .sheet(isPresented: $open) {
@@ -205,8 +220,14 @@ struct VisualWebView: UIViewRepresentable {
     let html: String
     var complete = true
     var storage: UUID? = nil
+    /// The finished page's height in points, reported after it loads.
+    var onContentHeight: ((CGFloat) -> Void)? = nil
 
     static let appScheme = "pixie-app"
+
+    /// Pages that don't pick a color scheme still follow the app's light or dark mode (canvas,
+    /// text, form controls), and default to the system font, so they match the chat around them.
+    static let themeCSS = ":root{color-scheme:light dark}html{font-family:-apple-system,system-ui,sans-serif;-webkit-text-size-adjust:100%}"
 
     func makeCoordinator() -> Coordinator { Coordinator(storage: storage) }
 
@@ -219,6 +240,13 @@ struct VisualWebView: UIViewRepresentable {
             config.websiteDataStore = .nonPersistent()
         }
         config.allowsInlineMediaPlayback = true
+        // Inserted first in <head>, so the page's own styles still win.
+        let theme = """
+        (function(){function add(){var r=document.head||document.documentElement;if(!r)return false;\
+        var s=document.createElement('style');s.textContent="\(Self.themeCSS)";r.insertBefore(s,r.firstChild);return true}\
+        if(!add())new MutationObserver(function(m,o){if(add())o.disconnect()}).observe(document,{childList:true,subtree:true})})()
+        """
+        config.userContentController.addUserScript(WKUserScript(source: theme, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
@@ -231,27 +259,36 @@ struct VisualWebView: UIViewRepresentable {
         #if DEBUG
         view.isInspectable = true
         #endif
+        context.coordinator.onContentHeight = onContentHeight
         context.coordinator.load(html, complete: complete, in: view)
         return view
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {
+        context.coordinator.onContentHeight = onContentHeight
         context.coordinator.load(html, complete: complete, in: view)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let storage: UUID?
         let pages = AppPages()
+        var onContentHeight: ((CGFloat) -> Void)?
         init(storage: UUID?) { self.storage = storage }
         private var loaded: String?
+        private var loadedComplete = false
         private var pending: String?
         private var lastLoad = Date.distantPast
 
         func load(_ html: String, complete: Bool, in view: WKWebView) {
-            guard html != loaded else { return }
+            if html == loaded {
+                // The last streamed text was already the whole page.
+                if complete, !loadedComplete, pending == nil { loadedComplete = true; measure(view) }
+                return
+            }
             let wait = 0.5 - Date().timeIntervalSince(lastLoad)
             if complete || wait <= 0 {
                 pending = nil
+                loadedComplete = complete
                 show(html, in: view)
                 return
             }
@@ -261,6 +298,7 @@ struct VisualWebView: UIViewRepresentable {
             DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self, weak view] in
                 guard let self, let view, let html = self.pending else { return }
                 self.pending = nil
+                self.loadedComplete = false
                 self.show(html, in: view)
             }
         }
@@ -291,17 +329,32 @@ struct VisualWebView: UIViewRepresentable {
             decisionHandler(.cancel)
         }
 
-        #if DEBUG
-        /// `-visual-js <script>`: runs in each page once it loads, to drive a page's controls in
-        /// screenshot tests (the simulator here can't tap).
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if loadedComplete { measure(webView) }
+            #if DEBUG
+            // `-visual-js <script>`: runs in each page once it loads, to drive a page's controls in
+            // screenshot tests (the simulator here can't tap).
             let args = ProcessInfo.processInfo.arguments
             guard let index = args.firstIndex(of: "-visual-js"), index + 1 < args.count else { return }
             webView.evaluateJavaScript(args[index + 1]) { _, error in
                 if let error { print("visual_js_error \(error)") }
             }
+            #endif
         }
-        #endif
+
+        /// Reports the body's height with its margins (not the viewport's: a short page would
+        /// report the preview's height). Nearly nothing (absolutely placed content) is ignored.
+        private func measure(_ view: WKWebView) {
+            guard let onContentHeight else { return }
+            let script = "(function(){var b=document.body;if(!b)return 0;var c=getComputedStyle(b);" +
+                "return b.getBoundingClientRect().height+parseFloat(c.marginTop)+parseFloat(c.marginBottom)})()"
+            // Once fonts and images have settled a little.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak view] in
+                view?.evaluateJavaScript(script) { value, _ in
+                    if let height = value as? Double, height >= 40 { onContentHeight(CGFloat(height.rounded(.up))) }
+                }
+            }
+        }
 
         /// window.open and target=_blank links open in Safari.
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -339,38 +392,40 @@ struct ChatPlaceRow: View {
     @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { open = true } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "mappin.and.ellipse").foregroundStyle(.red)
-                    Text(place.title.isEmpty ? "Map" : place.title).font(.subheadline.weight(.medium))
-                    Spacer()
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Button { open = true } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "mappin.and.ellipse")
+                        Text(place.title.isEmpty ? "Map" : place.title).lineLimit(1)
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("chat-place-open")
+                Spacer(minLength: 8)
+                if let url = URL(string: place.webURL) {
+                    Link(destination: url) {
+                        Label("Google Maps", systemImage: "arrow.up.right.square")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("chat-place-link")
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("chat-place-open")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
             VisualWebView(html: html)
                 .frame(height: 220)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.separator, lineWidth: 0.5))
                 .allowsHitTesting(false)
                 .contentShape(Rectangle())
                 .onTapGesture { open = true }
                 .accessibilityIdentifier("chat-place-map")
-            if let url = URL(string: place.webURL) {
-                Link(destination: url) {
-                    Label("Open in Google Maps", systemImage: "arrow.up.right.square")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .accessibilityIdentifier("chat-place-link")
-            }
         }
-        .padding(10)
-        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
         .sheet(isPresented: $open) {
             NavigationStack {
                 VisualWebView(html: html)

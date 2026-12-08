@@ -74,4 +74,16 @@ final class ShowVisualTests: XCTestCase {
         XCTAssertTrue(brief.contains("about 5 KB at most"))
         XCTAssertTrue(brief.contains("prefers-color-scheme"))
     }
+
+    /// Pages painted their own background and fonts, so they looked like a box pasted into the
+    /// chat (2026-12-08). The brief asks for the app's look and the web view supplies defaults.
+    func testPagesMatchTheAppTheme() {
+        let brief = ShowVisual.delegationInstructions
+        XCTAssertTrue(brief.contains("leave the page background transparent"))
+        XCTAssertTrue(brief.contains("-apple-system"))
+        XCTAssertTrue(brief.contains("#0A84FF"))
+        XCTAssertTrue(VisualWebView.themeCSS.contains("color-scheme:light dark"))
+        XCTAssertTrue(VisualWebView.themeCSS.contains("-apple-system"))
+        XCTAssertFalse(VisualWebView.themeCSS.contains("\""), "goes inside a JS string")
+    }
 }
