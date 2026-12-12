@@ -67,9 +67,11 @@ const IMAGE_MODEL = "gpt-image-2.6-flare";
 const IMAGES_URL = "https://api.openai.com/v1/images/generations";
 const MAX_IMAGE_SUBJECT = 200;
 // The app's MemoryImages.prompt, word for word (MemoryConceptsTests checks).
-const imagePrompt = (subject) => `A single ${subject}, as a small glossy soft-3D object, gentle studio light, vivid but soft ` +
-  "colours, centred with space around it, isolated on a fully transparent background with no " +
-  "backdrop, no circle, no shadow, no text, no letters, no logos, no people's faces.";
+const imagePrompt = (subject) => `A single ${subject}, as a small minimal matte ceramic sculpture in a muted, sophisticated ` +
+  "palette (warm white, sand, sage, slate, terracotta), simplified elegant forms, soft diffused " +
+  "studio light, quiet and understated like a modern design museum piece. Isolated on a fully " +
+  "transparent background: no backdrop, no floor, no cast shadow, no circle or frame. No text, " +
+  "letters, logos or faces.";
 const MAX_CONCEPT_LINE = 400;
 
 // Saved apps (the app's MiniAppRefresher): a live app's page remade with fresh data.

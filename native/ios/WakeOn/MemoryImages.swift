@@ -16,12 +16,15 @@ final class MemoryImages: ObservableObject {
     static let concurrent = 3
     static let endpoint = URL(string: "https://api.openai.com/v1/images/generations")!
 
-    /// Kept word for word in the server (server/src/index.js, imagePrompt). The object floats
-    /// inside a clear bubble, so the picture has a transparent background.
+    /// Kept word for word in the server (server/src/index.js, imagePrompt). Matte ceramic in muted
+    /// colours: the glossy soft-3D style looked cheap (2026-12-12). The object floats inside a clear
+    /// bubble, so the picture has a transparent background.
     nonisolated static func prompt(_ subject: String) -> String {
-        "A single \(subject), as a small glossy soft-3D object, gentle studio light, vivid but soft " +
-            "colours, centred with space around it, isolated on a fully transparent background with no " +
-            "backdrop, no circle, no shadow, no text, no letters, no logos, no people's faces."
+        "A single \(subject), as a small minimal matte ceramic sculpture in a muted, sophisticated " +
+            "palette (warm white, sand, sage, slate, terracotta), simplified elegant forms, soft diffused " +
+            "studio light, quiet and understated like a modern design museum piece. Isolated on a fully " +
+            "transparent background: no backdrop, no floor, no cast shadow, no circle or frame. No text, " +
+            "letters, logos or faces."
     }
 
     nonisolated static func request(_ subject: String) -> [String: Any] {
@@ -48,7 +51,7 @@ final class MemoryImages: ObservableObject {
     }
 
     /// Bumped when the style changes, so pictures in the old style are made again.
-    nonisolated static let styleVersion = 2
+    nonisolated static let styleVersion = 3
 
     nonisolated static func fileName(_ subject: String) -> String {
         let key = "\(styleVersion)|" + subject.lowercased()

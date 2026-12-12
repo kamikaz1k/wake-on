@@ -181,7 +181,8 @@ final class BubbleSwirl {
 }
 
 /// One soap bubble with the concept's picture floating inside (its symbol while the picture is
-/// being made): a faint film, an iridescent rim, a bright window highlight and a small glint.
+/// being made). Kept clear and quiet: no tint or shadow, a hairline rim with a hint of
+/// iridescence, and a soft reflection. A tinted film and a rainbow rim looked tacky (2026-12-12).
 struct MemoryBubble: View {
     let concept: MemoryConcept
     let image: UIImage?
@@ -191,43 +192,37 @@ struct MemoryBubble: View {
     var body: some View {
         Button(action: action) {
             ZStack {
-                // The film: almost clear, a touch brighter toward the rim.
-                Circle().fill(RadialGradient(colors: [.white.opacity(0.04), .white.opacity(0.10), .white.opacity(0.32)],
-                                             center: .center, startRadius: 0, endRadius: diameter / 2))
-                Circle().fill(RadialGradient(colors: [.clear, .cyan.opacity(0.10), .purple.opacity(0.14)],
-                                             center: UnitPoint(x: 0.35, y: 0.3), startRadius: diameter * 0.2,
-                                             endRadius: diameter * 0.55))
+                // Clear inside: only a faint brightening at the very edge, where a real film
+                // catches the light.
+                Circle().fill(RadialGradient(colors: [.clear, .white.opacity(0.09)],
+                                             center: .center, startRadius: diameter * 0.40, endRadius: diameter / 2))
                 if let image {
                     Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
-                        .frame(width: diameter * 0.8, height: diameter * 0.8)
+                        .frame(width: diameter * 0.72, height: diameter * 0.72)
                         .transition(.opacity)
                 } else {
                     Image(systemName: concept.symbol)
-                        .font(.system(size: diameter * 0.32, weight: .semibold))
-                        .foregroundStyle(.tint)
+                        .font(.system(size: diameter * 0.3, weight: .regular))
+                        .foregroundStyle(.secondary)
                 }
-                // The rim: a thin film of colour that shifts round the bubble.
+                // The rim: a hairline, with only a hint of colour where the film thins.
+                Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.75)
                 Circle().strokeBorder(
-                    AngularGradient(colors: [.cyan, .blue, .purple, .pink, .orange, .yellow, .mint, .cyan], center: .center),
-                    lineWidth: 1.6)
-                    .opacity(0.55)
-                Circle().strokeBorder(.white.opacity(0.5), lineWidth: 0.6)
-                // The window highlight up and left, and a small glint low on the right.
+                    AngularGradient(colors: [.clear, .cyan, .clear, .pink, .clear, .yellow, .clear], center: .center),
+                    lineWidth: 1)
+                    .opacity(0.22)
+                // A soft window reflection, up and left.
                 Ellipse()
-                    .fill(LinearGradient(colors: [.white.opacity(0.85), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: diameter * 0.46, height: diameter * 0.24)
-                    .rotationEffect(.degrees(-28))
-                    .offset(x: -diameter * 0.15, y: -diameter * 0.25)
-                Circle()
-                    .fill(.white.opacity(0.6))
-                    .frame(width: diameter * 0.09, height: diameter * 0.09)
-                    .offset(x: diameter * 0.26, y: diameter * 0.24)
+                    .fill(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: diameter * 0.38, height: diameter * 0.18)
+                    .rotationEffect(.degrees(-30))
+                    .offset(x: -diameter * 0.17, y: -diameter * 0.27)
+                    .blendMode(.plusLighter)
             }
             .frame(width: diameter, height: diameter)
             .compositingGroup()
-            .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
             .contentShape(Circle())
             .animation(.easeInOut(duration: 0.4), value: image != nil)
         }

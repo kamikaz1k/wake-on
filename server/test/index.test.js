@@ -505,7 +505,7 @@ test("bubble pictures use the fixed style and model, and are counted", async () 
   const body = JSON.parse(sent[0].init.body);
   assert.equal(body.model, "gpt-image-2.6-flare");
   assert.equal(body.quality, "low");
-  assert.match(body.prompt, /^A single a hockey puck, as a small glossy soft-3D object/);
+  assert.match(body.prompt, /^A single a hockey puck, as a small minimal matte ceramic sculpture/);
   assert.match(body.prompt, /transparent background/);
   assert.equal(body.background, "transparent");
   assert.equal(body.output_format, "png");

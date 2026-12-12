@@ -133,10 +133,11 @@ final class MemoryConceptsTests: XCTestCase {
         let server = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../server/src/index.js").standardized
         let source = try String(contentsOf: server, encoding: .utf8)
-        let prompt = MemoryImages.prompt("SUBJECT")
-        let parts = prompt.components(separatedBy: "SUBJECT")
-        XCTAssertTrue(source.contains("A single ${subject}" + parts[1].prefix(30)))
-        XCTAssertTrue(source.contains(String(parts[1].suffix(40))))
+        // The server's prompt with its JavaScript line joins removed: `…" +\n  "…`.
+        let joined = source.replacingOccurrences(of: "\" +\n  \"", with: "")
+            .replacingOccurrences(of: "` +\n  \"", with: "")
+        let expected = MemoryImages.prompt("${subject}")
+        XCTAssertTrue(joined.contains("`" + expected + "\";"), "server/src/index.js imagePrompt differs from MemoryImages.prompt")
         XCTAssertTrue(source.contains("const IMAGE_MODEL = \"\(MemoryImages.model)\";"))
         XCTAssertEqual(MemoryImages.imageData(["image": "aGVsbG8="]), Data("hello".utf8))
         XCTAssertEqual(MemoryImages.imageData(["data": [["b64_json": "aGVsbG8="]]]), Data("hello".utf8))
