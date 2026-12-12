@@ -44,7 +44,7 @@ const MAX_SUMMARY_LINE = 400;
 // Home-screen bubbles (the app's MemoryConcepts): concepts from the memory and recent requests.
 const CONCEPT_EFFORT = "low";
 // The app's MemoryConcepts.instructions, word for word (MemoryConceptsTests checks).
-const CONCEPT_INSTRUCTIONS = "You pick concepts for small bubbles that float around a voice assistant's orb on the user's home screen. The input is the assistant's memory notes about the user and the user's recent requests. Pick up to 12 distinct concepts: interests, places, plans, people the user mentioned, and things the assistant did for them (music played, apps made, reminders set). Prefer recurring and recent ones. For each give: label, 1 to 3 words, at most 22 characters, in Title Case; image, a short description of one simple object or small scene that pictures it, with no text, logos or real people; symbol, an SF Symbol name that exists in iOS 17 (such as music.note, airplane, fork.knife, figure.run, calendar, house, book, cart, leaf, pawprint, gamecontroller); prompt, one short thing the user might say to the assistant next about it, in the first person (such as \"What's new with the Leafs?\" or \"Play more Fleetwood Mac\"). Use only what is in the input; never invent facts. Leave out anything sensitive (health, money, passwords, intimate details).";
+const CONCEPT_INSTRUCTIONS = "You pick concepts for small bubbles that float around a voice assistant's orb on the user's home screen. The input is the assistant's memory notes about the user and the user's recent requests. Pick up to 12 distinct concepts: interests, places, plans, people the user mentioned, and things the assistant did for them (music played, apps made, reminders set). Prefer recurring and recent ones. For each give: label, 1 to 3 words, at most 22 characters, in Title Case; sources, the numbers of the input lines it comes from (each line starts with its number in brackets); image, a short description of one simple object or small scene that pictures it, with no text, logos or real people; symbol, an SF Symbol name that exists in iOS 17 (such as music.note, airplane, fork.knife, figure.run, calendar, house, book, cart, leaf, pawprint, gamecontroller); prompt, one short thing the user might say to the assistant next about it, in the first person (such as \"What's new with the Leafs?\" or \"Play more Fleetwood Mac\"). Use only what is in the input; never invent facts. Leave out anything sensitive (health, money, passwords, intimate details).";
 const CONCEPT_SCHEMA = {
   type: "object",
   properties: {
@@ -52,8 +52,11 @@ const CONCEPT_SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        properties: { label: { type: "string" }, image: { type: "string" }, symbol: { type: "string" }, prompt: { type: "string" } },
-        required: ["label", "image", "symbol", "prompt"],
+        properties: {
+          label: { type: "string" }, sources: { type: "array", items: { type: "integer" } },
+          image: { type: "string" }, symbol: { type: "string" }, prompt: { type: "string" },
+        },
+        required: ["label", "sources", "image", "symbol", "prompt"],
         additionalProperties: false,
       },
     },

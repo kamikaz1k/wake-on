@@ -289,7 +289,7 @@ struct Memory: Codable, Equatable {
 
     // MARK: Words for the models
 
-    private static let day: DateFormatter = {
+    static let day: DateFormatter = {
         let format = DateFormatter()
         format.locale = Locale(identifier: "en_US_POSIX")
         format.dateFormat = "MMM d, yyyy"

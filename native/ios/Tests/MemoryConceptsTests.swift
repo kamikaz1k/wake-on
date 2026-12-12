@@ -25,20 +25,63 @@ final class MemoryConceptsTests: XCTestCase {
         XCTAssertEqual(MemoryConcepts.parse(#"{"concepts":[\#(many)]}"#) { _ in true }.count, MemoryConcepts.maxConcepts)
     }
 
-    /// The model reads compressed memory and the first thing said in recent chats, nothing else.
+    /// The model reads compressed memory and the first thing said in recent chats, nothing else,
+    /// each line numbered so a concept can cite it.
     func testInputIsMemoryAndRecentRequests() {
         var memory = Memory()
         memory.add("Likes the Toronto Maple Leafs", call: nil)
-        let log = ChatLog(started: Date(), ended: Date(), trigger: "in_app",
+        let log = ChatLog(started: Date(timeIntervalSince1970: 1_796_000_000), ended: Date(), trigger: "in_app",
                           lines: [.init(speaker: "Pixie", text: "Hi"), .init(speaker: "You", text: "Play\nFleetwood Mac"),
                                   .init(speaker: "You", text: "Later line")])
-        let lines = MemoryConcepts.lines(memory: memory, logs: [log])
+        let inputs = MemoryConcepts.inputs(memory: memory, logs: [log])
+        let lines = MemoryConcepts.lines(inputs)
         XCTAssertEqual(lines.count, 2)
-        XCTAssertTrue(lines[0].hasPrefix("Memory: ") && lines[0].contains("Maple Leafs"))
-        XCTAssertEqual(lines[1], "Request: Play Fleetwood Mac")
+        XCTAssertTrue(lines[0].hasPrefix("[1] Memory: [") && lines[0].contains("Maple Leafs"))
+        XCTAssertTrue(lines[1].hasPrefix("[2] Request ["), lines[1])
+        XCTAssertTrue(lines[1].hasSuffix("]: Play Fleetwood Mac"), lines[1])
+        XCTAssertEqual(inputs[1].source, .init(kind: .chat, text: "Play Fleetwood Mac", date: log.started, chat: log.id))
         XCTAssertEqual(MemoryConcepts.lines(memory: Memory(), logs: []), [])
         XCTAssertEqual(MemoryConcepts.fingerprint(lines), MemoryConcepts.fingerprint(lines))
         XCTAssertNotEqual(MemoryConcepts.fingerprint(lines), MemoryConcepts.fingerprint(Array(lines.prefix(1))))
+    }
+
+    /// A concept keeps the lines it cites (real numbers only, once each, newest first); those
+    /// give its freshness and weight.
+    func testConceptsKeepTheirSourcesFreshnessAndWeight() {
+        let now = Date()
+        let old = MemoryConcept.Source(kind: .memory, text: "Likes hockey", date: now.addingTimeInterval(-14 * 86_400))
+        let recent = MemoryConcept.Source(kind: .chat, text: "Leafs score", date: now.addingTimeInterval(-3600), chat: UUID())
+        let summary = MemoryConcept.Source(kind: .summary, text: "Hockey fan", date: now.addingTimeInterval(-7 * 86_400))
+        let inputs = [old, recent, summary].map { MemoryConcepts.Input(line: $0.text, source: $0) }
+        let json = #"{"concepts":[{"label":"Leafs","sources":[1,2,2,9,0,3],"image":"a puck","symbol":"star","prompt":"p"},{"label":"Other","sources":[],"image":"x","symbol":"star","prompt":"p"}]}"#
+        let concepts = MemoryConcepts.parse(json, inputs: inputs) { _ in true }
+        XCTAssertEqual(concepts[0].sources, [recent, summary, old])
+        XCTAssertNil(concepts[1].sources)
+        XCTAssertEqual(concepts[0].newest, recent.date)
+        XCTAssertEqual(concepts[0].freshness(now: now), pow(0.5, 3600 / MemoryConcepts.freshHalfLife), accuracy: 1e-9)
+        XCTAssertEqual(concepts[0].weight, 0.75, accuracy: 1e-9) // 1 + 1 + 2 (summary) mentions
+        XCTAssertEqual(concepts[1].freshness(now: now), 0.5)
+        XCTAssertEqual(concepts[1].weight, 0.3)
+        // Saved concepts from before sources existed still load.
+        let saved = #"{"label":"A","symbol":"star","prompt":"p"}"#
+        XCTAssertNil(try JSONDecoder().decode(MemoryConcept.self, from: Data(saved.utf8)).sources)
+    }
+
+    /// Fresh, often mentioned concepts sit near the orb and are big; stale, one-off ones sit
+    /// out by the edge and are small.
+    func testFresherAndHeavierBubblesAreNearerAndBigger() {
+        let now = Date()
+        func concept(_ label: String, daysAgo: Double, mentions: Int) -> MemoryConcept {
+            MemoryConcept(label: label, symbol: "star", prompt: "p", sources: (0..<mentions).map {
+                .init(kind: .memory, text: "\($0)", date: now.addingTimeInterval(-(daysAgo + Double($0)) * 86_400))
+            })
+        }
+        let specs = BubbleSwirl.layout([concept("Fresh", daysAgo: 0, mentions: 6), concept("Stale", daysAgo: 30, mentions: 1)], now: now)
+        XCTAssertLessThan(specs[0].ring, 0.25)
+        XCTAssertGreaterThan(specs[1].ring, 0.75)
+        XCTAssertGreaterThan(specs[0].radius, 35)
+        XCTAssertLessThan(specs[1].radius, 26)
+        XCTAssertTrue(specs.allSatisfy { (BubbleSwirl.minRadius...BubbleSwirl.maxRadius).contains($0.radius) })
     }
 
     /// A call only when something changed, and not more than every 20 minutes once there are
@@ -90,12 +133,12 @@ final class MemoryConceptsTests: XCTestCase {
         let size = CGSize(width: 393, height: 560)
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let swirl = BubbleSwirl()
-        let ids = (0..<12).map { "Concept \($0)" }
+        let specs = (0..<12).map { BubbleSwirl.Spec(id: "Concept \($0)", ring: Double($0 % 4) / 3, radius: 22 + Double($0 % 5) * 4) }
         var previous: [BubbleSwirl.Body]?
         var maxStep = 0.0, deepOverlaps = 0, samples = 0, travelled = 0.0, closestToOrb = Double.infinity
         for frame in 0...(30 * 120) {
             let t = Double(frame) / 30
-            let bodies = swirl.step(ids: ids, to: t, in: size)
+            let bodies = swirl.step(specs, to: t, in: size)
             XCTAssertEqual(bodies.count, 12)
             if let previous {
                 for (a, b) in zip(previous, bodies) {

@@ -167,7 +167,7 @@ struct HomeView: View {
                         VoiceNoteCard(note: note, online: network.isUp,
                                       resume: { voice.resumeVoiceNote() }, discard: { voice.discardVoiceNote() })
                     }
-                    Text(network.isUp ? "Tap the orb or a bubble, or press the Action Button.\nSay “bye” to hang up."
+                    Text(network.isUp ? "Tap the orb, or press the Action Button.\nSay “bye” to hang up."
                                       : "Pixie needs an internet connection.")
                         .multilineTextAlignment(.center)
                         .font(.footnote).foregroundStyle(.secondary)

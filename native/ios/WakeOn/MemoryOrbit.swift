@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The home screen between chats: the orb in the middle, and soap bubbles holding pictures of
 /// things from Pixie's memory (`MemoryConceptStore`, `MemoryImages`) swirling slowly round it.
-/// Tapping a bubble starts a chat about it.
+/// Fresher concepts sit nearer the orb and often mentioned ones are bigger (`BubbleSwirl.layout`).
+/// Tapping a bubble opens where it came from (`MemoryDetailSheet`), with a button to ask Pixie.
 ///
 /// The motion is a small simulation (`BubbleSwirl`): every bubble is drawn toward its own ring
 /// round the orb and nudged along it, so they swirl the same way, and they push each other, the
@@ -22,18 +23,21 @@ struct MemoryOrbit<Orb: View>: View {
     @ObservedObject private var images = MemoryImages.shared
     @State private var appeared = Date()
     @State private var swirl = BubbleSwirl()
+    @State private var selected: MemoryConcept?
+    /// Asked from the sheet: the call starts once the sheet has gone.
+    @State private var asking: MemoryConcept?
 
     var body: some View {
         GeometryReader { proxy in
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { timeline in
                 let t = timeline.date.timeIntervalSince(appeared)
-                let shown = swirl.step(ids: bubbles.map(\.label), to: t, in: proxy.size, frozen: reduceMotion)
+                let shown = swirl.step(BubbleSwirl.layout(bubbles, now: timeline.date), to: t, in: proxy.size, frozen: reduceMotion)
                 ZStack {
                     orb().zIndex(0)
                     ForEach(Array(zip(bubbles, shown)), id: \.0) { bubble, body in
                         let index = bubbles.firstIndex(of: bubble) ?? 0
                         let appear = reduceMotion ? 1 : min(1, max(0, (t - 0.15 - Double(index) * 0.07) / 0.6))
-                        MemoryBubble(concept: bubble, image: images.image(for: bubble), diameter: body.radius * 2) { start(bubble) }
+                        MemoryBubble(concept: bubble, image: images.image(for: bubble), diameter: body.radius * 2) { selected = bubble }
                             .disabled(!enabled)
                             .scaleEffect(0.6 + 0.4 * appear)
                             .opacity(appear)
@@ -47,6 +51,24 @@ struct MemoryOrbit<Orb: View>: View {
         }
         .animation(.easeInOut(duration: 0.5), value: bubbles)
         .onAppear { appeared = Date() }
+        .sheet(item: $selected, onDismiss: {
+            if let concept = asking { asking = nil; start(concept) }
+        }) { concept in
+            MemoryDetailSheet(concept: concept, image: images.image(for: concept)) {
+                asking = concept
+                selected = nil
+            }
+        }
+        #if DEBUG
+        .task {
+            // `-memory-detail <n>`: open bubble n's sheet, for screenshots.
+            let args = ProcessInfo.processInfo.arguments
+            guard let i = args.firstIndex(of: "-memory-detail"), i + 1 < args.count, let n = Int(args[i + 1]),
+                  bubbles.indices.contains(n) else { return }
+            try? await Task.sleep(for: .seconds(1))
+            selected = bubbles[n]
+        }
+        #endif
     }
 }
 
@@ -79,10 +101,32 @@ final class BubbleSwirl {
     private var lastTime: Double?
     private var lastSize: CGSize?
 
-    static func radius(_ id: String) -> Double {
-        // Sizes vary a little per concept, the same every launch.
-        let h = id.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
-        return 27 + Double(h % 9)
+    /// What a bubble needs from its concept: where it sits and how big it is.
+    struct Spec: Equatable {
+        var id: String
+        /// 0 by the orb … 1 by the screen's edge.
+        var ring: Double
+        var radius: Double
+    }
+
+    static let minRadius = 22.0
+    static let maxRadius = 38.0
+
+    /// Fresher concepts sit nearer the orb; size grows with how often it came up and, less, how
+    /// fresh it is. A little per-concept variety keeps equal concepts (the starters) from
+    /// looking stamped out.
+    static func layout(_ concepts: [MemoryConcept], now: Date) -> [Spec] {
+        concepts.map { concept in
+            let fresh = concept.freshness(now: now), weight = concept.weight
+            let jitter = Double(hash(concept.label) % 1000) / 1000 - 0.5 // -0.5…0.5
+            let ring = min(1, max(0, 0.08 + 0.84 * (1 - fresh) + jitter * 0.16))
+            let size = min(1, max(0, 0.6 * weight + 0.4 * fresh + jitter * 0.2))
+            return Spec(id: concept.label, ring: ring, radius: minRadius + (maxRadius - minRadius) * size)
+        }
+    }
+
+    static func hash(_ id: String) -> UInt32 {
+        id.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
     }
 
     /// Ellipse half-axes the rings sit on: as wide as the screen allows, a little taller.
@@ -98,16 +142,23 @@ final class BubbleSwirl {
 
     /// The bubbles' places at time `t`, in `ids` order. New bubbles (and every bubble after a
     /// size change) start spread round their rings, still.
-    func step(ids: [String], to t: Double, in size: CGSize, frozen: Bool = false) -> [Body] {
+    func step(_ specs: [Spec], to t: Double, in size: CGSize, frozen: Bool = false) -> [Body] {
+        let ids = specs.map(\.id)
         if size != lastSize { bodies = [:]; lastSize = size }
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let (ax, ay) = Self.axes(size)
-        for (index, id) in ids.enumerated() where bodies[id] == nil {
-            let ring = [0.2, 0.75, 0.45][index % 3] + Double(index / 3) * 0.04
+        for (index, spec) in specs.enumerated() {
+            if var body = bodies[spec.id] {
+                // A refresh may make it fresher or heavier: it drifts to its new ring.
+                body.ring = spec.ring
+                body.radius = spec.radius
+                bodies[spec.id] = body
+                continue
+            }
             let angle = Double(index) * 2.39996 // golden angle: spread evenly at any count
-            let (rx, ry) = Self.ringRadii(ring, ax: ax, ay: ay)
-            bodies[id] = Body(point: CGPoint(x: center.x + cos(angle) * rx, y: center.y + sin(angle) * ry),
-                              radius: Self.radius(id), ring: ring, seed: Double(index))
+            let (rx, ry) = Self.ringRadii(spec.ring, ax: ax, ay: ay)
+            bodies[spec.id] = Body(point: CGPoint(x: center.x + cos(angle) * rx, y: center.y + sin(angle) * ry),
+                                   radius: spec.radius, ring: spec.ring, seed: Double(index))
         }
         let keep = Set(ids)
         bodies = bodies.filter { keep.contains($0.key) }
@@ -228,7 +279,98 @@ struct MemoryBubble: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(concept.label)
-        .accessibilityHint("Asks \(Agent.name): \(concept.prompt)")
+        .accessibilityHint("Shows what \(Agent.name) remembers about it")
         .accessibilityIdentifier("memory-bubble")
+    }
+}
+
+/// Where a bubble came from: its picture and name, when it last came up, the memory notes and
+/// chats behind it (a chat opens its transcript), and a button to ask Pixie about it.
+struct MemoryDetailSheet: View {
+    let concept: MemoryConcept
+    let image: UIImage?
+    let ask: () -> Void
+    @ObservedObject private var logs = ChatLogStore.shared
+    @Environment(\.dismiss) private var dismiss
+
+    private var memories: [MemoryConcept.Source] { (concept.sources ?? []).filter { $0.kind != .chat } }
+    private var chats: [MemoryConcept.Source] { (concept.sources ?? []).filter { $0.kind == .chat } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    VStack(spacing: 10) {
+                        MemoryBubble(concept: concept, image: image, diameter: 112) {}
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        Text(concept.label).font(.title2.bold()).multilineTextAlignment(.center)
+                        if let newest = concept.newest {
+                            Text("Last came up \(newest.formatted(.relative(presentation: .named)))")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                }
+                if !memories.isEmpty {
+                    Section("Remembered") {
+                        ForEach(memories, id: \.self) { source in
+                            row(source.text, source.date, summary: source.kind == .summary)
+                        }
+                    }
+                }
+                if !chats.isEmpty {
+                    Section("From your chats") {
+                        ForEach(chats, id: \.self) { source in
+                            if #available(iOS 18.0, *), let id = source.chat, let log = logs.logs.first(where: { $0.id == id }) {
+                                NavigationLink {
+                                    ChatLogTranscript(log: log, capture: logs.captureURL(for: log.id))
+                                        .navigationTitle(log.title)
+                                        .navigationBarTitleDisplayMode(.inline)
+                                } label: { row("“\(source.text)”", source.date) }
+                            } else {
+                                row("“\(source.text)”", source.date)
+                            }
+                        }
+                    }
+                }
+                if concept.sources?.isEmpty ?? true {
+                    Section {
+                        Text("Something to try. Your own topics appear here once \(Agent.name) remembers a few things.")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("memory-detail-done")
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button(action: ask) {
+                    Label("Ask \(Agent.name) about this", systemImage: "waveform")
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding()
+                .accessibilityHint(concept.prompt)
+                .accessibilityIdentifier("memory-detail-ask")
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func row(_ text: String, _ date: Date, summary: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(text)
+            Text(summary ? "Summary up to \(date.formatted(date: .abbreviated, time: .omitted))"
+                         : date.formatted(date: .abbreviated, time: .omitted))
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 2)
     }
 }
