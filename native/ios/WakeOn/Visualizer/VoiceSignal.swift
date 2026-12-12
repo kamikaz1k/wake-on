@@ -33,6 +33,10 @@ struct VoiceFrame: Sendable {
     var skyFlow: Float = 0
     /// Accumulated spin for the wave orb.
     var waveRotation: Float = 0
+    /// Drift and spin with nobody talking. Raised from 0.22 and 0.18: at rest the orb looked
+    /// nearly still (2026-12-12).
+    static let restFlow: Float = 0.5
+    static let restSpin: Float = 0.36
 
     var isUserSpeaking: Bool { userLevel > 0.25 }
     var isAssistantSpeaking: Bool { assistantLevel > 0.25 }
@@ -186,8 +190,8 @@ final class VoiceSignal {
             f.springVelocity *= 0.76
             f.spring += f.springVelocity
         }
-        f.skyFlow += dt * (0.22 + f.level * 1.5 + f.thinking * 0.5)
-        f.waveRotation += dt * (0.18 + f.level * 0.5)
+        f.skyFlow += dt * (VoiceFrame.restFlow + f.level * 1.5 + f.thinking * 0.5)
+        f.waveRotation += dt * (VoiceFrame.restSpin + f.level * 0.5)
 
         historyClock += Double(dt)
         while historyClock > 0.025 {

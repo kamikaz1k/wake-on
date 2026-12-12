@@ -435,3 +435,46 @@ test("refreshes need a valid code, a short request and a page, and stay under th
   assert.equal((await send(refreshBody)).status, 429);
   assert.equal(sent.length, 0);
 });
+
+function conceptRequest(lines, code) {
+  return new Request("https://worker.example/v1/memory/concepts", {
+    method: "POST",
+    headers: code ? { Authorization: `Bearer ${code}` } : {},
+    body: JSON.stringify({ lines }),
+  });
+}
+
+test("home-screen concepts use the fixed prompt, schema and model, and are counted", async () => {
+  const t = await setup();
+  const sent = [];
+  const pending = [];
+  const reply = '{"concepts":[{"label":"Hockey","symbol":"hockey.puck","prompt":"Leafs score?"}]}';
+  const response = await handle(conceptRequest(["Memory: likes hockey", "Request: Leafs score"], t.code), t.env,
+    summaryUpstream(sent, [reply]), { waitUntil: (p) => pending.push(p) });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { text: reply });
+  const body = JSON.parse(sent[0].init.body);
+  assert.equal(body.model, "gpt-6.2-sol");
+  assert.deepEqual(body.reasoning, { effort: "low" });
+  assert.equal(body.store, false);
+  assert.match(body.instructions, /bubbles that float around a voice assistant's orb/);
+  assert.equal(body.input, "Memory: likes hockey\nRequest: Leafs score");
+  assert.equal(body.text.format.type, "json_schema");
+  assert.equal(body.text.format.strict, true);
+  await Promise.all(pending);
+  assert.equal(t.usage.map.get(`concepts:${t.day}:alex`), "1");
+  assert.deepEqual(JSON.parse(t.usage.map.get(`stats:${t.day}:alex`)),
+    { concepts: 1, concept_input_tokens: 300, concept_output_tokens: 40 });
+});
+
+test("concepts need a valid code, a bounded list of short lines, and stay under the daily limit", async () => {
+  const t = await setup();
+  const sent = [];
+  assert.equal((await handle(conceptRequest(["a"], null), t.env, summaryUpstream(sent))).status, 401);
+  assert.equal((await handle(conceptRequest([], t.code), t.env, summaryUpstream(sent))).status, 400);
+  assert.equal((await handle(conceptRequest(Array(49).fill("a"), t.code), t.env, summaryUpstream(sent))).status, 400);
+  assert.equal((await handle(conceptRequest(["x".repeat(401)], t.code), t.env, summaryUpstream(sent))).status, 400);
+  t.usage.map.set(`concepts:${t.day}:alex`, "24");
+  assert.equal((await handle(conceptRequest(["a"], t.code), t.env, summaryUpstream(sent))).status, 429);
+  assert.equal(sent.length, 0);
+});

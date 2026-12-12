@@ -693,6 +693,13 @@
 			<key>productRef</key>
 			<string>9C636EDAE9D9B588A67427F2</string>
 		</dict>
+		<key>2B4887DFF1508ABD3F8E9C01</key>
+		<dict>
+			<key>fileRef</key>
+			<string>BA82B066B5DDE8675D453BFA</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>2B965140090DDF71A4732ECA</key>
 		<dict>
 			<key>containerPortal</key>
@@ -811,6 +818,13 @@
 		<dict>
 			<key>fileRef</key>
 			<string>74C27909CC78C96A75405A89</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>361F8E31D894310B81448E63</key>
+		<dict>
+			<key>fileRef</key>
+			<string>8FFDF3C0E6C246C202E00822</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
@@ -1101,6 +1115,13 @@
 			<string>Resources/VisualizerSamples/viz-a2.wav</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
+		</dict>
+		<key>4942CB6723B29881CB099EE2</key>
+		<dict>
+			<key>fileRef</key>
+			<string>CC01733D396F192A4DEEC8BD</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>4AA624B9A28ADC88DF6317A9</key>
 		<dict>
@@ -1869,6 +1890,7 @@
 				<string>1FD4FDDD07AD5BF53127D39B</string>
 				<string>2BEF0C492AAC3A40E5C74492</string>
 				<string>34BE19A39DA587EA5BC45054</string>
+				<string>2B4887DFF1508ABD3F8E9C01</string>
 				<string>317C905A6422663F9C9A6FED</string>
 				<string>04ABC9CE7B24218657D816E9</string>
 				<string>D4BEC05ED2BC17564EE79126</string>
@@ -2594,6 +2616,17 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>8FFDF3C0E6C246C202E00822</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/MemoryOrbit.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>90753FC2075A845797E6B92C</key>
 		<dict>
 			<key>fileRef</key>
@@ -3117,6 +3150,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>BA82B066B5DDE8675D453BFA</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Tests/MemoryConceptsTests.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>BA92FCC9BDD3B50DB04A077C</key>
 		<dict>
 			<key>isa</key>
@@ -3188,7 +3232,9 @@
 				<string>8122B136745D748BA8B26D6C</string>
 				<string>DAFE12478B484E6833DABDF8</string>
 				<string>BBA35FC1AB1F4ED4B4EF107E</string>
+				<string>4942CB6723B29881CB099EE2</string>
 				<string>4EDC06FA319BB13994D3D237</string>
+				<string>361F8E31D894310B81448E63</string>
 				<string>806F9AE8D65B03101146ECDA</string>
 				<string>57F933407AB9E14D17A65BCD</string>
 				<string>228F6AE0E1CDC199DB05907A</string>
@@ -3451,6 +3497,17 @@
 			<string>1DB2A30CD6A0F3B1E3409251</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
+		</dict>
+		<key>CC01733D396F192A4DEEC8BD</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/MemoryConcepts.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>CC176C17FF9F49D4A917C518</key>
 		<dict>
@@ -3739,7 +3796,9 @@
 				<string>5FBF5422A42236CB15FFB899</string>
 				<string>DA19DAC196A1C96922A56FB4</string>
 				<string>5E7527EF3697BE979EBDDF02</string>
+				<string>CC01733D396F192A4DEEC8BD</string>
 				<string>7B6F13C3D1366468EFEA8531</string>
+				<string>8FFDF3C0E6C246C202E00822</string>
 				<string>385895D2840EF296A15ABECD</string>
 				<string>963CEE89C5A79FCF08AC36F2</string>
 				<string>3991EFA05A0804753136AF7A</string>
@@ -3797,6 +3856,7 @@
 				<string>1C6E6C00672E94914095F8DB</string>
 				<string>FA533F6C978897E98E3E2908</string>
 				<string>E176221F59CDA0010ED929FE</string>
+				<string>BA82B066B5DDE8675D453BFA</string>
 				<string>DFBDD0999C3FDCD006F1C9B7</string>
 				<string>A45DD8539C8756664D516FC8</string>
 				<string>FFF61139551575BA89978FB7</string>

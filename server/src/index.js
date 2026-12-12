@@ -41,6 +41,29 @@ const SUMMARY_TRIES = 3;
 const MAX_SUMMARY_LINES = 16;
 const MAX_SUMMARY_LINE = 400;
 
+// Home-screen bubbles (the app's MemoryConcepts): concepts from the memory and recent requests.
+const CONCEPT_EFFORT = "low";
+// The app's MemoryConcepts.instructions, word for word (MemoryConceptsTests checks).
+const CONCEPT_INSTRUCTIONS = "You pick concepts for small bubbles that float around a voice assistant's orb on the user's home screen. The input is the assistant's memory notes about the user and the user's recent requests. Pick up to 12 distinct concepts: interests, places, plans, people the user mentioned, and things the assistant did for them (music played, apps made, reminders set). Prefer recurring and recent ones. For each give: label, 1 to 3 words, at most 22 characters, in Title Case; symbol, an SF Symbol name that exists in iOS 17 (such as music.note, airplane, fork.knife, figure.run, calendar, house, book, cart, leaf, pawprint, gamecontroller); prompt, one short thing the user might say to the assistant next about it, in the first person (such as \"What's new with the Leafs?\" or \"Play more Fleetwood Mac\"). Use only what is in the input; never invent facts. Leave out anything sensitive (health, money, passwords, intimate details).";
+const CONCEPT_SCHEMA = {
+  type: "object",
+  properties: {
+    concepts: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: { label: { type: "string" }, symbol: { type: "string" }, prompt: { type: "string" } },
+        required: ["label", "symbol", "prompt"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["concepts"],
+  additionalProperties: false,
+};
+const MAX_CONCEPT_LINES = 48;
+const MAX_CONCEPT_LINE = 400;
+
 // Saved apps (the app's MiniAppRefresher): a live app's page remade with fresh data.
 const REFRESH_MODEL = "gpt-6.1-terra";
 // Kept the same as the app's MiniAppRefresher.instructions.
@@ -79,6 +102,9 @@ export async function handle(request, env, upstream, ctx = { waitUntil: () => {}
   }
   if (url.pathname === "/v1/memory/summarize" && request.method === "POST") {
     return summarize(request, env, upstream, ctx);
+  }
+  if (url.pathname === "/v1/memory/concepts" && request.method === "POST") {
+    return concepts(request, env, upstream, ctx);
   }
   if (url.pathname === "/v1/apps/refresh" && request.method === "POST") {
     return refreshApp(request, env, upstream, ctx);
@@ -210,6 +236,54 @@ async function summarize(request, env, upstream, ctx) {
     input.push({ role: "assistant", content: text },
       { role: "user", content: `Too long: ${bytes} bytes, limit ${SUMMARY_BYTES}. Accented characters cost 2 bytes. Compress it further.` });
   }
+  ctx.waitUntil(Promise.all([
+    env.USAGE.put(key, String(used + 1), { expirationTtl: 3 * 24 * 3600 }),
+    addStats(env, check.name, tokens, { build: appBuild(request) }),
+  ]));
+  return json(200, { text });
+}
+
+// The bubbles around the orb: the app sends its compressed memory and recent requests, and gets
+// back the model's JSON as text. The prompt and schema live here, so a code can't ask for
+// anything else.
+async function concepts(request, env, upstream, ctx) {
+  const code = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  if (!code) return error(401, "missing_code", PROBLEMS.invalid_code);
+  const check = await checkCode(code, env);
+  if (check.problem) return error(401, check.problem, PROBLEMS[check.problem]);
+  let lines;
+  try {
+    lines = (await request.json()).lines;
+  } catch {
+    return error(400, "bad_json", "Request body isn't JSON.");
+  }
+  if (!Array.isArray(lines) || lines.length === 0 || lines.length > MAX_CONCEPT_LINES ||
+      !lines.every((line) => typeof line === "string" && line.length <= MAX_CONCEPT_LINE)) {
+    return error(400, "not_allowed", `Send 1 to ${MAX_CONCEPT_LINES} lines of at most ${MAX_CONCEPT_LINE} characters.`);
+  }
+  const key = `concepts:${new Date().toISOString().slice(0, 10)}:${check.name}`;
+  const used = await count(env, key);
+  if (used >= Number(env.DAILY_CONCEPTS || 24)) return error(429, "daily_limit", "Enough bubbles for today.");
+  const response = await upstream(RESPONSES_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+      "Content-Type": "application/json",
+      "OpenAI-Safety-Identifier": (await sha256(check.name)).slice(0, 32),
+    },
+    body: JSON.stringify({
+      model: SUMMARY_MODEL, instructions: CONCEPT_INSTRUCTIONS, input: lines.join("\n"),
+      store: false, max_output_tokens: 2000, reasoning: { effort: CONCEPT_EFFORT },
+      text: { format: { type: "json_schema", name: "concepts", strict: true, schema: CONCEPT_SCHEMA } },
+    }),
+  });
+  if (!response.ok) return error(502, "upstream", `OpenAI answered ${response.status}.`);
+  const reply = await response.json();
+  const text = (reply.output || []).flatMap((item) => item.content || [])
+    .filter((part) => part.type === "output_text").map((part) => part.text).join("").trim();
+  if (!text) return error(502, "upstream", "OpenAI sent no text.");
+  const tokens = { concepts: 1, concept_input_tokens: (reply.usage && reply.usage.input_tokens) || 0,
+    concept_output_tokens: (reply.usage && reply.usage.output_tokens) || 0 };
   ctx.waitUntil(Promise.all([
     env.USAGE.put(key, String(used + 1), { expirationTtl: 3 * 24 * 3600 }),
     addStats(env, check.name, tokens, { build: appBuild(request) }),

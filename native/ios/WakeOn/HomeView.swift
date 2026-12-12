@@ -6,6 +6,8 @@ struct HomeView: View {
     @ObservedObject var wake: WakeController
     @ObservedObject var voice: VoiceSessionController = .shared
     @ObservedObject var logs: ChatLogStore = .shared
+    @ObservedObject private var memory: MemoryStore = .shared
+    @ObservedObject private var concepts: MemoryConceptStore = .shared
     @ObservedObject private var invite = InviteLink.shared
     @ObservedObject private var network = NetworkPath.shared
     @AppStorage(VoiceVisualizerSettings.styleKey) private var visualizerStyle: VoiceVisualizerStyle = .skyOrb
@@ -87,11 +89,25 @@ struct HomeView: View {
         }
     }
 
-    /// Between calls: the latest chat, or suggestions when there's none yet, and the talk bar.
+    /// Between calls: the orb with bubbles from Pixie's memory circling it (set-up steps while
+    /// there's no key or invite code), and the talk bar. The latest chat is in Chat History.
     @ViewBuilder private var idle: some View {
         Group {
-            if #available(iOS 18.0, *), voice.keySource != "missing", let last = logs.logs.first {
-                ChatLogTranscript(log: last, capture: logs.captureURL(for: last.id)).id(last.id)
+            if voice.keySource != "missing" {
+                MemoryOrbit(bubbles: concepts.bubbles, enabled: network.isUp, start: { concept in
+                    withAnimation(Self.orbFlight) { voice.start(trigger: "in_app", prompt: concept.prompt) }
+                }) {
+                    if voice.voiceNote?.recording != true {
+                        orbButton
+                            .disabled(!network.isUp)
+                            .grayscale(network.isUp ? 0 : 1)
+                            .opacity(network.isUp ? 1 : 0.5)
+                    }
+                }
+                .task(id: voice.phase) {
+                    // On launch and after each call (which may have added notes).
+                    if voice.phase == .idle { concepts.refreshIfNeeded(memory: memory.memory, logs: logs.logs) }
+                }
             } else {
                 suggestions
             }
@@ -151,11 +167,7 @@ struct HomeView: View {
                         VoiceNoteCard(note: note, online: network.isUp,
                                       resume: { voice.resumeVoiceNote() }, discard: { voice.discardVoiceNote() })
                     }
-                    orbButton
-                        .disabled(!network.isUp)
-                        .grayscale(network.isUp ? 0 : 1)
-                        .opacity(network.isUp ? 1 : 0.5)
-                    Text(network.isUp ? "Tap the orb, or press the Action Button.\nSay “bye” to hang up."
+                    Text(network.isUp ? "Tap the orb or a bubble, or press the Action Button.\nSay “bye” to hang up."
                                       : "Pixie needs an internet connection.")
                         .multilineTextAlignment(.center)
                         .font(.footnote).foregroundStyle(.secondary)
@@ -181,8 +193,8 @@ struct HomeView: View {
         Button { withAnimation(Self.orbFlight) { voice.start(trigger: "in_app") } } label: {
             visualizer
                 .matchedGeometryEffect(id: "orb", in: orbSpace)
-                .frame(width: 150, height: 130)
-                .contentShape(Circle().inset(by: 25))
+                .frame(width: 190, height: 170)
+                .contentShape(Circle().inset(by: 30))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Start chat")
