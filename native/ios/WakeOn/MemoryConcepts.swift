@@ -3,7 +3,8 @@ import UIKit
 
 /// The bubbles that float around the orb on the home screen: concepts from Pixie's memory and
 /// the user's recent requests (people, places, interests, things Pixie did), each with an SF
-/// Symbol and something to say about it. Tapping one starts a chat with that.
+/// Symbol (shown until its picture is ready), a picture (`MemoryImages`) and something to say about
+/// it. Tapping one starts a chat with that.
 ///
 /// One small model call picks them, only when the memory or the recent chats changed and at
 /// most every `minInterval`, then they're kept in Application Support/memory-concepts.json.
@@ -13,8 +14,13 @@ struct MemoryConcept: Codable, Equatable, Hashable {
     var symbol: String
     /// What tapping it says to Pixie.
     var prompt: String
-    /// An asset-catalog icon instead of the symbol (Spotify's own, for its starter).
-    var brandIcon: String? = nil
+    /// What its picture shows (one simple object or scene), for the image model.
+    var image: String? = nil
+    /// A picture shipped in the app instead of a generated one (the starters').
+    var asset: String? = nil
+
+    /// What the picture is made from: the model's description, else the label.
+    var imageSubject: String { (image?.isEmpty == false ? image : nil) ?? label }
 }
 
 enum MemoryConcepts {
@@ -37,7 +43,8 @@ enum MemoryConcepts {
     requests. Pick up to 12 distinct concepts: interests, places, plans, people the user \
     mentioned, and things the assistant did for them (music played, apps made, reminders set). \
     Prefer recurring and recent ones. For each give: label, 1 to 3 words, at most 22 characters, \
-    in Title Case; symbol, an SF Symbol name that exists in iOS 17 (such as music.note, airplane, \
+    in Title Case; image, a short description of one simple object or small scene that pictures \
+    it, with no text, logos or real people; symbol, an SF Symbol name that exists in iOS 17 (such as music.note, airplane, \
     fork.knife, figure.run, calendar, house, book, cart, leaf, pawprint, gamecontroller); prompt, \
     one short thing the user might say to the assistant next about it, in the first person (such \
     as "What's new with the Leafs?" or "Play more Fleetwood Mac"). Use only what is in the input; \
@@ -53,10 +60,11 @@ enum MemoryConcepts {
                     "type": "object",
                     "properties": [
                         "label": ["type": "string"],
+                        "image": ["type": "string"],
                         "symbol": ["type": "string"],
                         "prompt": ["type": "string"],
                     ],
-                    "required": ["label", "symbol", "prompt"],
+                    "required": ["label", "image", "symbol", "prompt"],
                     "additionalProperties": false,
                 ] as [String: Any],
             ] as [String: Any],
@@ -69,7 +77,11 @@ enum MemoryConcepts {
     static let starters: [MemoryConcept] = Onboarding.starters
         .filter { !$0.tools.contains("send_feedback") }
         .prefix(maxConcepts)
-        .map { MemoryConcept(label: shortLabel($0.text), symbol: $0.icon, prompt: $0.text, brandIcon: $0.brandIcon) }
+        .enumerated()
+        .map { index, starter in
+            MemoryConcept(label: shortLabel(starter.text), symbol: starter.icon, prompt: starter.text,
+                          asset: "MemoryStarter\(index)")
+        }
 
     /// "Play a song by Fleetwood Mac on Spotify" → "Play a song by Fleetwood…": starters are
     /// sentences; bubbles want a few words.
@@ -123,10 +135,12 @@ enum MemoryConcepts {
             var label = (item["label"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let prompt = (item["prompt"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let symbol = (item["symbol"] as? String ?? "").trimmingCharacters(in: .whitespaces)
+            let image = (item["image"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !label.isEmpty, !prompt.isEmpty, seen.insert(label.lowercased()).inserted else { continue }
             if label.count > labelLimit { label = String(label.prefix(labelLimit - 1)) + "…" }
             concepts.append(MemoryConcept(label: label, symbol: symbolExists(symbol) ? symbol : "sparkle",
-                                          prompt: String(prompt.prefix(promptLimit))))
+                                          prompt: String(prompt.prefix(promptLimit)),
+                                          image: image.isEmpty ? nil : String(image.prefix(MemoryImages.subjectLimit))))
             if concepts.count == maxConcepts { break }
         }
         return concepts
@@ -187,6 +201,8 @@ final class MemoryConceptStore: ObservableObject {
     /// Asks for new concepts when the memory or recent chats changed. Nothing to go on (no
     /// notes, no chats) keeps the starters without a call.
     func refreshIfNeeded(memory: Memory, logs: [ChatLog]) {
+        // Pictures a refresh couldn't finish (offline, the app closed) are made next time.
+        if let credential = OpenAIKeyStore.load()?.key { MemoryImages.shared.fetchMissing(for: concepts, credential: credential) }
         let lines = MemoryConcepts.lines(memory: memory, logs: logs)
         guard !lines.isEmpty, !refreshing, let credential = OpenAIKeyStore.load()?.key else { return }
         let fingerprint = MemoryConcepts.fingerprint(lines)
@@ -204,6 +220,7 @@ final class MemoryConceptStore: ObservableObject {
                     try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                 }
                 VoiceSessionController.appLog("memory_concepts refreshed count=\(concepts.count) lines=\(lines.count)")
+                MemoryImages.shared.fetchMissing(for: concepts, credential: credential)
             } catch {
                 VoiceSessionController.appLog("memory_concepts failed \(error)")
             }

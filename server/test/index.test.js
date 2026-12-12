@@ -448,7 +448,7 @@ test("home-screen concepts use the fixed prompt, schema and model, and are count
   const t = await setup();
   const sent = [];
   const pending = [];
-  const reply = '{"concepts":[{"label":"Hockey","symbol":"hockey.puck","prompt":"Leafs score?"}]}';
+  const reply = '{"concepts":[{"label":"Hockey","image":"a puck","symbol":"hockey.puck","prompt":"Leafs score?"}]}';
   const response = await handle(conceptRequest(["Memory: likes hockey", "Request: Leafs score"], t.code), t.env,
     summaryUpstream(sent, [reply]), { waitUntil: (p) => pending.push(p) });
   assert.equal(response.status, 200);
@@ -476,5 +476,50 @@ test("concepts need a valid code, a bounded list of short lines, and stay under 
   assert.equal((await handle(conceptRequest(["x".repeat(401)], t.code), t.env, summaryUpstream(sent))).status, 400);
   t.usage.map.set(`concepts:${t.day}:alex`, "24");
   assert.equal((await handle(conceptRequest(["a"], t.code), t.env, summaryUpstream(sent))).status, 429);
+  assert.equal(sent.length, 0);
+});
+
+function imageRequest(subject, code) {
+  return new Request("https://worker.example/v1/memory/image", {
+    method: "POST",
+    headers: code ? { Authorization: `Bearer ${code}` } : {},
+    body: JSON.stringify({ subject }),
+  });
+}
+
+const imageUpstream = (sent) => async (url, init) => {
+  sent.push({ url, init });
+  return new Response(JSON.stringify({ data: [{ b64_json: "aGVsbG8=" }], usage: { output_tokens: 824 } }),
+    { status: 200, headers: { "Content-Type": "application/json" } });
+};
+
+test("bubble pictures use the fixed style and model, and are counted", async () => {
+  const t = await setup();
+  const sent = [];
+  const pending = [];
+  const response = await handle(imageRequest(" a hockey puck ", t.code), t.env, imageUpstream(sent),
+    { waitUntil: (p) => pending.push(p) });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { image: "aGVsbG8=" });
+  assert.equal(sent[0].url, "https://api.openai.com/v1/images/generations");
+  const body = JSON.parse(sent[0].init.body);
+  assert.equal(body.model, "gpt-image-2.6-flare");
+  assert.equal(body.quality, "low");
+  assert.match(body.prompt, /^A small round app-style illustration of a hockey puck: one simple object/);
+  assert.match(body.prompt, /no text, no letters, no logos/);
+  await Promise.all(pending);
+  assert.equal(t.usage.map.get(`images:${t.day}:alex`), "1");
+  assert.deepEqual(JSON.parse(t.usage.map.get(`stats:${t.day}:alex`)), { images: 1, image_output_tokens: 824 });
+});
+
+test("bubble pictures need a valid code, a short subject, and stay under the daily limit", async () => {
+  const t = await setup();
+  const sent = [];
+  assert.equal((await handle(imageRequest("a", null), t.env, imageUpstream(sent))).status, 401);
+  assert.equal((await handle(imageRequest("", t.code), t.env, imageUpstream(sent))).status, 400);
+  assert.equal((await handle(imageRequest("x".repeat(201), t.code), t.env, imageUpstream(sent))).status, 400);
+  assert.equal((await handle(imageRequest(["a"], t.code), t.env, imageUpstream(sent))).status, 400);
+  t.usage.map.set(`images:${t.day}:alex`, "36");
+  assert.equal((await handle(imageRequest("a", t.code), t.env, imageUpstream(sent))).status, 429);
   assert.equal(sent.length, 0);
 });

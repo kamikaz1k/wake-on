@@ -44,7 +44,7 @@ const MAX_SUMMARY_LINE = 400;
 // Home-screen bubbles (the app's MemoryConcepts): concepts from the memory and recent requests.
 const CONCEPT_EFFORT = "low";
 // The app's MemoryConcepts.instructions, word for word (MemoryConceptsTests checks).
-const CONCEPT_INSTRUCTIONS = "You pick concepts for small bubbles that float around a voice assistant's orb on the user's home screen. The input is the assistant's memory notes about the user and the user's recent requests. Pick up to 12 distinct concepts: interests, places, plans, people the user mentioned, and things the assistant did for them (music played, apps made, reminders set). Prefer recurring and recent ones. For each give: label, 1 to 3 words, at most 22 characters, in Title Case; symbol, an SF Symbol name that exists in iOS 17 (such as music.note, airplane, fork.knife, figure.run, calendar, house, book, cart, leaf, pawprint, gamecontroller); prompt, one short thing the user might say to the assistant next about it, in the first person (such as \"What's new with the Leafs?\" or \"Play more Fleetwood Mac\"). Use only what is in the input; never invent facts. Leave out anything sensitive (health, money, passwords, intimate details).";
+const CONCEPT_INSTRUCTIONS = "You pick concepts for small bubbles that float around a voice assistant's orb on the user's home screen. The input is the assistant's memory notes about the user and the user's recent requests. Pick up to 12 distinct concepts: interests, places, plans, people the user mentioned, and things the assistant did for them (music played, apps made, reminders set). Prefer recurring and recent ones. For each give: label, 1 to 3 words, at most 22 characters, in Title Case; image, a short description of one simple object or small scene that pictures it, with no text, logos or real people; symbol, an SF Symbol name that exists in iOS 17 (such as music.note, airplane, fork.knife, figure.run, calendar, house, book, cart, leaf, pawprint, gamecontroller); prompt, one short thing the user might say to the assistant next about it, in the first person (such as \"What's new with the Leafs?\" or \"Play more Fleetwood Mac\"). Use only what is in the input; never invent facts. Leave out anything sensitive (health, money, passwords, intimate details).";
 const CONCEPT_SCHEMA = {
   type: "object",
   properties: {
@@ -52,8 +52,8 @@ const CONCEPT_SCHEMA = {
       type: "array",
       items: {
         type: "object",
-        properties: { label: { type: "string" }, symbol: { type: "string" }, prompt: { type: "string" } },
-        required: ["label", "symbol", "prompt"],
+        properties: { label: { type: "string" }, image: { type: "string" }, symbol: { type: "string" }, prompt: { type: "string" } },
+        required: ["label", "image", "symbol", "prompt"],
         additionalProperties: false,
       },
     },
@@ -62,6 +62,14 @@ const CONCEPT_SCHEMA = {
   additionalProperties: false,
 };
 const MAX_CONCEPT_LINES = 48;
+// Their pictures (the app's MemoryImages): one per concept, made once and kept on the phone.
+const IMAGE_MODEL = "gpt-image-2.6-flare";
+const IMAGES_URL = "https://api.openai.com/v1/images/generations";
+const MAX_IMAGE_SUBJECT = 200;
+// The app's MemoryImages.prompt, word for word (MemoryConceptsTests checks).
+const imagePrompt = (subject) => `A small round app-style illustration of ${subject}: one simple object, soft 3D, glossy, ` +
+  "gentle studio light, vivid but soft colours, centred, filling a circle, plain light " +
+  "background, no text, no letters, no logos, no people's faces.";
 const MAX_CONCEPT_LINE = 400;
 
 // Saved apps (the app's MiniAppRefresher): a live app's page remade with fresh data.
@@ -105,6 +113,9 @@ export async function handle(request, env, upstream, ctx = { waitUntil: () => {}
   }
   if (url.pathname === "/v1/memory/concepts" && request.method === "POST") {
     return concepts(request, env, upstream, ctx);
+  }
+  if (url.pathname === "/v1/memory/image" && request.method === "POST") {
+    return memoryImage(request, env, upstream, ctx);
   }
   if (url.pathname === "/v1/apps/refresh" && request.method === "POST") {
     return refreshApp(request, env, upstream, ctx);
@@ -289,6 +300,48 @@ async function concepts(request, env, upstream, ctx) {
     addStats(env, check.name, tokens, { build: appBuild(request) }),
   ]));
   return json(200, { text });
+}
+
+// One bubble picture, in the fixed style, from a short description of what it shows.
+async function memoryImage(request, env, upstream, ctx) {
+  const code = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  if (!code) return error(401, "missing_code", PROBLEMS.invalid_code);
+  const check = await checkCode(code, env);
+  if (check.problem) return error(401, check.problem, PROBLEMS[check.problem]);
+  let subject;
+  try {
+    subject = (await request.json()).subject;
+  } catch {
+    return error(400, "bad_json", "Request body isn't JSON.");
+  }
+  if (typeof subject !== "string" || !subject.trim() || subject.length > MAX_IMAGE_SUBJECT) {
+    return error(400, "not_allowed", `Send a subject of 1 to ${MAX_IMAGE_SUBJECT} characters.`);
+  }
+  const key = `images:${new Date().toISOString().slice(0, 10)}:${check.name}`;
+  const used = await count(env, key);
+  if (used >= Number(env.DAILY_IMAGES || 36)) return error(429, "daily_limit", "Enough pictures for today.");
+  const response = await upstream(IMAGES_URL, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${env.OPENAI_API_KEY}`,
+      "Content-Type": "application/json",
+      "OpenAI-Safety-Identifier": (await sha256(check.name)).slice(0, 32),
+    },
+    body: JSON.stringify({
+      model: IMAGE_MODEL, prompt: imagePrompt(subject.trim()), size: "1024x1024", quality: "low", n: 1,
+      output_format: "jpeg", output_compression: 80,
+    }),
+  });
+  if (!response.ok) return error(502, "upstream", `OpenAI answered ${response.status}.`);
+  const reply = await response.json();
+  const image = reply.data && reply.data[0] && reply.data[0].b64_json;
+  if (!image) return error(502, "upstream", "OpenAI sent no picture.");
+  const tokens = { images: 1, image_output_tokens: (reply.usage && reply.usage.output_tokens) || 0 };
+  ctx.waitUntil(Promise.all([
+    env.USAGE.put(key, String(used + 1), { expirationTtl: 3 * 24 * 3600 }),
+    addStats(env, check.name, tokens, { build: appBuild(request) }),
+  ]));
+  return json(200, { image });
 }
 
 async function refreshApp(request, env, upstream, ctx) {

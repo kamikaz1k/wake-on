@@ -1,6 +1,6 @@
 # Pixie privacy policy
 
-Last updated: December 12, 2026 (home-screen bubbles picked from your memory)
+Last updated: December 12, 2026 (home-screen bubbles and their pictures, picked from your memory)
 
 Pixie is a voice assistant for iPhone. This page explains what
 the app does with your information. In short: your voice goes to OpenAI only while you're
@@ -82,10 +82,12 @@ notes on without keeping them. It counts the summaries and the tokens they used 
 
 The bubbles around the orb on the home screen are picked the same way: when your notes or
 recent chats change (at most every 20 minutes), the merged notes and the first thing you said
-in each of your last 10 chats are sent to OpenAI, which picks a few short topics with an icon
-each. With your own key this goes straight to OpenAI; with an invite code it goes through the
-Pixie server, which passes it on without keeping it and counts the request and its tokens. The
-topics are kept on your iPhone.
+in each of your last 10 chats are sent to OpenAI, which picks a few short topics, each with a
+short description of a picture for it (no text, logos or real people). Each description is then
+sent to OpenAI's image model once to draw that picture. With your own key this goes straight to
+OpenAI; with an invite code it goes through the Pixie server, which passes it on without keeping
+it and counts the requests and their tokens. The topics and pictures are kept on your iPhone;
+pictures of topics no longer shown are deleted.
 
 You can see and delete notes in Settings › Memory. Deleting a chat also deletes what Pixie
 remembered from it, unless you choose to keep it.
@@ -101,7 +103,7 @@ calls per invite per day, deleted after 3 days, to apply daily limits.
 When a call with an invite code ends, the app sends the server how much it used: the voice
 seconds OpenAI billed and the number of tokens Pixie's lookups used. Nothing else: no
 transcript, audio, notes, call time or device details. The server adds these up per invite
-per day (calls, voice seconds, tokens, memory summaries, home-screen bubbles and saved-app refreshes with their tokens) to see what
+per day (calls, voice seconds, tokens, memory summaries, home-screen bubbles and their pictures, and saved-app refreshes with their tokens) to see what
 Pixie costs to run, and deletes each day's totals after 90 days. Each request to the server also
 says which version of the app sent it (for example "0.1.0 (202611280118)"); the server keeps the
 latest one with that day's totals, so problems can be matched to a version. Cloudflare may keep
@@ -128,7 +130,7 @@ your iPhone.
 
 - Chat history: the transcript of each call, and a record of the call's events, used to
   show and resume past chats. You can delete chats in the app.
-- Pixie's memory: the notes and summaries described above, and the home-screen bubbles.
+- Pixie's memory: the notes and summaries described above, and the home-screen bubbles with their pictures.
 - Settings, your invite code or key (in the Keychain), and anything you sign in to in the
   app's browser.
 - Notes Pixie saves for you go to the folder you choose (for example an Obsidian vault).
