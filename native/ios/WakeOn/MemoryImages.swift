@@ -3,7 +3,7 @@ import Foundation
 import UIKit
 
 /// The pictures in the home screen's bubbles: one per concept, made once by OpenAI's image model
-/// in a fixed style, shrunk to `pixels` and kept in Application Support/memory-images, named by
+/// in a fixed style, shrunk to `pixels` (PNG, transparent around the object) and kept in Application Support/memory-images, named by
 /// a hash of what it shows. Only concepts without a picture cost anything; pictures no concept
 /// uses any more are deleted. The starters' pictures ship in the app (`MemoryStarter<n>`).
 @MainActor
@@ -16,16 +16,17 @@ final class MemoryImages: ObservableObject {
     static let concurrent = 3
     static let endpoint = URL(string: "https://api.openai.com/v1/images/generations")!
 
-    /// Kept word for word in the server (server/src/index.js, IMAGE_STYLE).
+    /// Kept word for word in the server (server/src/index.js, imagePrompt). The object floats
+    /// inside a clear bubble, so the picture has a transparent background.
     nonisolated static func prompt(_ subject: String) -> String {
-        "A small round app-style illustration of \(subject): one simple object, soft 3D, glossy, " +
-            "gentle studio light, vivid but soft colours, centred, filling a circle, plain light " +
-            "background, no text, no letters, no logos, no people's faces."
+        "A single \(subject), as a small glossy soft-3D object, gentle studio light, vivid but soft " +
+            "colours, centred with space around it, isolated on a fully transparent background with no " +
+            "backdrop, no circle, no shadow, no text, no letters, no logos, no people's faces."
     }
 
     nonisolated static func request(_ subject: String) -> [String: Any] {
         ["model": model, "prompt": prompt(subject), "size": "1024x1024", "quality": "low", "n": 1,
-         "output_format": "jpeg", "output_compression": 80]
+         "background": "transparent", "output_format": "png"]
     }
 
     /// Goes up when a picture is made, so the orbit redraws. The pictures themselves are in a
@@ -46,8 +47,12 @@ final class MemoryImages: ObservableObject {
             .appendingPathComponent("memory-images", isDirectory: true)
     }
 
+    /// Bumped when the style changes, so pictures in the old style are made again.
+    nonisolated static let styleVersion = 2
+
     nonisolated static func fileName(_ subject: String) -> String {
-        SHA256.hash(data: Data(subject.lowercased().utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".jpg"
+        let key = "\(styleVersion)|" + subject.lowercased()
+        return SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".png"
     }
 
     /// The concept's picture: shipped, cached in memory, or on disk. Nil while it's being made.
@@ -94,13 +99,13 @@ final class MemoryImages: ObservableObject {
         let started = Date()
         do {
             let data = try await Self.generate(subject, credential: credential)
-            guard let image = UIImage(data: data).map(Self.shrink), let jpeg = image.jpegData(compressionQuality: 0.85) else {
+            guard let image = UIImage(data: data).map(Self.shrink), let png = image.pngData() else {
                 throw VoiceError.message("unreadable image")
             }
-            try jpeg.write(to: folder.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            try png.write(to: folder.appendingPathComponent(name), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             images[name] = image
             version += 1
-            VoiceSessionController.appLog("memory_image made ms=\(Int(Date().timeIntervalSince(started) * 1000)) bytes=\(jpeg.count)")
+            VoiceSessionController.appLog("memory_image made ms=\(Int(Date().timeIntervalSince(started) * 1000)) bytes=\(png.count)")
         } catch {
             VoiceSessionController.appLog("memory_image failed \(error)")
         }
@@ -109,6 +114,7 @@ final class MemoryImages: ObservableObject {
     nonisolated static func shrink(_ image: UIImage) -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
+        format.opaque = false
         return UIGraphicsImageRenderer(size: CGSize(width: pixels, height: pixels), format: format).image { _ in
             image.draw(in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
         }

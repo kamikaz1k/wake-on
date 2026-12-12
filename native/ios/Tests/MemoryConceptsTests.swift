@@ -84,36 +84,48 @@ final class MemoryConceptsTests: XCTestCase {
         XCTAssertTrue(source.contains("const CONCEPT_INSTRUCTIONS = \"\(escaped)\";"))
     }
 
-    /// Bubbles stay on screen and apart, keep out of the orb, and never jump: shown positions
-    /// move at most a few points a frame (they jumped at the screen's edges, 2026-12-12).
-    func testOrbitKeepsBubblesApartAndMovesSmoothly() {
+    /// The swirl: bubbles keep moving round the orb, leave it exposed (only brushing its rim),
+    /// stay on screen and mostly apart, and never jump (they did at the edges, 2026-12-12).
+    func testSwirlKeepsTheOrbClearAndMovesSmoothly() {
         let size = CGSize(width: 393, height: 560)
-        let r = OrbitLayout.diameter / 2
-        let motion = OrbitMotion()
-        let ids = (0..<12).map { "c\($0)" }
-        var previous: [OrbitLayout.Place]?
-        var maxStep = 0.0, overlaps = 0
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let swirl = BubbleSwirl()
+        let ids = (0..<12).map { "Concept \($0)" }
+        var previous: [BubbleSwirl.Body]?
+        var maxStep = 0.0, deepOverlaps = 0, samples = 0, travelled = 0.0, closestToOrb = Double.infinity
         for frame in 0...(30 * 120) {
             let t = Double(frame) / 30
-            let shown = motion.follow(OrbitLayout.places(count: 12, at: t, in: size), ids: ids, at: t, snap: false)
-            for p in shown {
-                XCTAssertTrue(p.point.x >= r && p.point.x <= size.width - r, "on screen at t=\(t)")
-                XCTAssertTrue(p.point.y >= r && p.point.y <= size.height - r, "on screen at t=\(t)")
-            }
+            let bodies = swirl.step(ids: ids, to: t, in: size)
+            XCTAssertEqual(bodies.count, 12)
             if let previous {
-                for (a, b) in zip(previous, shown) { maxStep = max(maxStep, hypot(a.point.x - b.point.x, a.point.y - b.point.y)) }
+                for (a, b) in zip(previous, bodies) {
+                    let step = hypot(a.point.x - b.point.x, a.point.y - b.point.y)
+                    maxStep = max(maxStep, step)
+                    travelled += step
+                }
             }
-            if frame % 15 == 0 {
-                for i in shown.indices { for j in shown.indices where j > i {
-                    if hypot(shown[i].point.x - shown[j].point.x, shown[i].point.y - shown[j].point.y) < OrbitLayout.diameter * 0.8 { overlaps += 1 }
-                } }
+            if t > 3 {
+                for b in bodies {
+                    XCTAssertTrue(b.point.x >= b.radius - 2 && b.point.x <= size.width - b.radius + 2, "on screen at t=\(t)")
+                    XCTAssertTrue(b.point.y >= b.radius - 2 && b.point.y <= size.height - b.radius + 2, "on screen at t=\(t)")
+                    closestToOrb = min(closestToOrb, hypot(b.point.x - center.x, b.point.y - center.y) - b.radius)
+                }
+                if frame % 15 == 0 {
+                    samples += 1
+                    for i in bodies.indices { for j in bodies.indices where j > i {
+                        let d = hypot(bodies[i].point.x - bodies[j].point.x, bodies[i].point.y - bodies[j].point.y)
+                        if d < 0.6 * (bodies[i].radius + bodies[j].radius) { deepOverlaps += 1 }
+                    } }
+                }
             }
-            previous = shown
+            previous = bodies
         }
-        XCTAssertLessThan(maxStep, 6, "a bubble jumped \(maxStep) pt in one frame")
-        // The speed cap lets two bubbles pass over each other briefly (drawn by depth, so one
-        // goes in front); about 4% of samples in 120 s. More would mean the push-apart broke.
-        XCTAssertLessThanOrEqual(overlaps, 12, "bubbles mostly overlapping, \(overlaps) times in 120 s")
+        XCTAssertLessThan(maxStep, 4, "a bubble jumped \(maxStep) pt in one frame")
+        // The orb (76 pt radius) stays exposed: bubbles reach at most a little over its rim.
+        XCTAssertGreaterThan(closestToOrb, BubbleSwirl.orbRadius - 20, "a bubble covered the orb")
+        XCTAssertLessThanOrEqual(deepOverlaps, samples / 10, "bubbles sat on top of each other")
+        // It keeps swirling: on average a bubble moves several points a second.
+        XCTAssertGreaterThan(travelled / 12 / 120, 5)
     }
 
     /// Pictures: the server makes them in the same style, and both replies are read.
@@ -123,7 +135,7 @@ final class MemoryConceptsTests: XCTestCase {
         let source = try String(contentsOf: server, encoding: .utf8)
         let prompt = MemoryImages.prompt("SUBJECT")
         let parts = prompt.components(separatedBy: "SUBJECT")
-        XCTAssertTrue(source.contains("A small round app-style illustration of ${subject}" + parts[1].prefix(30)))
+        XCTAssertTrue(source.contains("A single ${subject}" + parts[1].prefix(30)))
         XCTAssertTrue(source.contains(String(parts[1].suffix(40))))
         XCTAssertTrue(source.contains("const IMAGE_MODEL = \"\(MemoryImages.model)\";"))
         XCTAssertEqual(MemoryImages.imageData(["image": "aGVsbG8="]), Data("hello".utf8))

@@ -67,9 +67,9 @@ const IMAGE_MODEL = "gpt-image-2.6-flare";
 const IMAGES_URL = "https://api.openai.com/v1/images/generations";
 const MAX_IMAGE_SUBJECT = 200;
 // The app's MemoryImages.prompt, word for word (MemoryConceptsTests checks).
-const imagePrompt = (subject) => `A small round app-style illustration of ${subject}: one simple object, soft 3D, glossy, ` +
-  "gentle studio light, vivid but soft colours, centred, filling a circle, plain light " +
-  "background, no text, no letters, no logos, no people's faces.";
+const imagePrompt = (subject) => `A single ${subject}, as a small glossy soft-3D object, gentle studio light, vivid but soft ` +
+  "colours, centred with space around it, isolated on a fully transparent background with no " +
+  "backdrop, no circle, no shadow, no text, no letters, no logos, no people's faces.";
 const MAX_CONCEPT_LINE = 400;
 
 // Saved apps (the app's MiniAppRefresher): a live app's page remade with fresh data.
@@ -329,7 +329,7 @@ async function memoryImage(request, env, upstream, ctx) {
     },
     body: JSON.stringify({
       model: IMAGE_MODEL, prompt: imagePrompt(subject.trim()), size: "1024x1024", quality: "low", n: 1,
-      output_format: "jpeg", output_compression: 80,
+      background: "transparent", output_format: "png",
     }),
   });
   if (!response.ok) return error(502, "upstream", `OpenAI answered ${response.status}.`);

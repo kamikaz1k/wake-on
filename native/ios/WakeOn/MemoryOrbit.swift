@@ -1,16 +1,16 @@
 import SwiftUI
 
-/// The home screen between chats: the orb in the middle, and round pictures of things from
-/// Pixie's memory (`MemoryConceptStore`, `MemoryImages`) circling it on three tilted orbits.
-/// Bubbles on the far side of an orbit are smaller, dimmer and pass behind the orb, so the rings
-/// read as 3D. Each bubble also bobs a little. Tapping a bubble starts a chat about it.
+/// The home screen between chats: the orb in the middle, and soap bubbles holding pictures of
+/// things from Pixie's memory (`MemoryConceptStore`, `MemoryImages`) swirling slowly round it.
+/// Tapping a bubble starts a chat about it.
 ///
-/// Where the orbits would put two bubbles on top of each other, or on the orb, they're pushed
-/// apart; the shown position then eases toward that target (`OrbitMotion`), so a bubble glides
-/// instead of jumping when the push changes (it did, at the screen's edges, 2026-12-12).
+/// The motion is a small simulation (`BubbleSwirl`): every bubble is drawn toward its own ring
+/// round the orb and nudged along it, so they swirl the same way, and they push each other, the
+/// orb and the screen's edges away softly. Soft pushes let bubbles brush past one another and
+/// the orb's rim instead of bouncing, and velocities change gradually, so nothing jumps.
 ///
 /// Motion stops with Reduce Motion and while the app isn't active. It runs at 30 frames a
-/// second: the orbits are slow, and the orb next to it already costs a share of the CPU.
+/// second: the swirl is slow, and the orb next to it already costs a share of the CPU.
 struct MemoryOrbit<Orb: View>: View {
     let bubbles: [MemoryConcept]
     var enabled = true
@@ -21,25 +21,24 @@ struct MemoryOrbit<Orb: View>: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var images = MemoryImages.shared
     @State private var appeared = Date()
-    @State private var motion = OrbitMotion()
+    @State private var swirl = BubbleSwirl()
 
     var body: some View {
         GeometryReader { proxy in
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { timeline in
-                let t = reduceMotion ? 8 : timeline.date.timeIntervalSince(appeared)
-                let targets = OrbitLayout.places(count: bubbles.count, at: t, in: proxy.size)
-                let shown = motion.follow(targets, ids: bubbles.map(\.label), at: t, size: proxy.size, snap: reduceMotion)
+                let t = timeline.date.timeIntervalSince(appeared)
+                let shown = swirl.step(ids: bubbles.map(\.label), to: t, in: proxy.size, frozen: reduceMotion)
                 ZStack {
                     orb().zIndex(0)
-                    ForEach(Array(bubbles.enumerated()), id: \.element) { index, bubble in
-                        let place = shown[index]
+                    ForEach(Array(zip(bubbles, shown)), id: \.0) { bubble, body in
+                        let index = bubbles.firstIndex(of: bubble) ?? 0
                         let appear = reduceMotion ? 1 : min(1, max(0, (t - 0.15 - Double(index) * 0.07) / 0.6))
-                        MemoryBubble(concept: bubble, image: images.image(for: bubble)) { start(bubble) }
+                        MemoryBubble(concept: bubble, image: images.image(for: bubble), diameter: body.radius * 2) { start(bubble) }
                             .disabled(!enabled)
-                            .scaleEffect(place.scale * (0.6 + 0.4 * appear))
-                            .opacity(place.opacity * appear)
-                            .position(place.point)
-                            .zIndex(place.depth)
+                            .scaleEffect(0.6 + 0.4 * appear)
+                            .opacity(appear)
+                            .position(body.point)
+                            .zIndex(1)
                             .transition(.opacity.combined(with: .scale(scale: 0.6)))
                     }
                 }
@@ -51,145 +50,185 @@ struct MemoryOrbit<Orb: View>: View {
     }
 }
 
-/// Where the bubbles go: tilted orbits, then pushed apart.
-enum OrbitLayout {
-    struct Place: Equatable {
+/// The swirl: bubbles with positions and velocities, stepped at up to 60 Hz.
+final class BubbleSwirl {
+    struct Body: Equatable {
         var point: CGPoint
-        /// -1 far side … 1 near side.
-        var depth: Double
-        var scale: Double
-        var opacity: Double
+        var velocity: CGVector = .zero
+        var radius: Double
+        /// Where on the way out it likes to sit: 0 by the orb, 1 by the screen's edge.
+        var ring: Double
+        var seed: Double
     }
 
-    static let diameter = MemoryBubble.diameter
-    static let gap: Double = 12
-    /// How far bubbles keep from the orb's centre (the orb is about 150 pt across).
-    static let orbClearance: Double = 80
+    /// The orb's radius, and how far a bubble may reach over its rim before the push gets firm.
+    static let orbRadius = 76.0
+    static let orbOverlap = 8.0
+    static let margin = 4.0
+    /// Speed along the swirl (points per second), how quickly bubbles take it up, and how hard
+    /// they're drawn to their ring.
+    static let swirlSpeed = 16.0
+    static let swirlPull = 0.8
+    static let ringPull = 1.1
+    static let damping = 0.9
+    /// Push strength per point of overlap (points per second squared).
+    static let push = 36.0
+    static let maxSpeed = 70.0
 
-    /// Ring sizes as fractions of the free room, tilts and periods (seconds per lap; negative
-    /// laps go the other way).
-    static let rings: [(rx: Double, ry: Double, tilt: Double, period: Double)] =
-        [(0.62, 0.30, -0.20, 70), (0.92, 0.62, 0.16, -95), (0.80, 0.95, 0.42, 120)]
-
-    /// Where bubble `index` of `count` is on its orbit at time `t`: its ring is index mod 3,
-    /// spread evenly round the ring.
-    static func orbit(_ index: Int, of count: Int, at t: Double, in size: CGSize) -> Place {
-        let ring = rings[index % rings.count]
-        let onRing = max(1, (count - index % rings.count + rings.count - 1) / rings.count)
-        let slot = Double(index / rings.count)
-        let angle = 2 * .pi * (slot / Double(onRing) + Double(index % rings.count) * 0.13 + t / ring.period)
-        let halfW = size.width / 2, halfH = size.height / 2
-        let x0 = cos(angle) * ring.rx * (halfW - diameter / 2), y0 = sin(angle) * ring.ry * (halfH - diameter / 2)
-        let x = x0 * cos(ring.tilt) - y0 * sin(ring.tilt) * 0.5
-        let y = x0 * sin(ring.tilt) + y0 * cos(ring.tilt) + sin(t * 0.8 + Double(index) * 1.7) * 5
-        let depth = sin(angle)
-        let near = (depth + 1) / 2
-        return Place(point: CGPoint(x: halfW + x, y: halfH + y), depth: depth, scale: 0.78 + 0.22 * near,
-                     opacity: 0.55 + 0.45 * near)
-    }
-
-    /// Every bubble's target: its orbit place, pushed apart from the others and out of the orb
-    /// along the line between centres, and kept on screen. The push grows smoothly with the
-    /// overlap, so targets move continuously.
-    static func places(count: Int, at t: Double, in size: CGSize) -> [Place] {
-        var places = (0..<count).map { orbit($0, of: count, at: t, in: size) }
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let r = diameter / 2
-        func clamp(_ i: Int) {
-            places[i].point.x = min(max(places[i].point.x, r + 6), size.width - r - 6)
-            places[i].point.y = min(max(places[i].point.y, r + 6), size.height - r - 6)
-        }
-        for _ in 0..<10 {
-            for i in places.indices {
-                for j in places.indices where j > i {
-                    var dx = places[j].point.x - places[i].point.x, dy = places[j].point.y - places[i].point.y
-                    var d = (dx * dx + dy * dy).squareRoot()
-                    if d < 0.01 { (dx, dy, d) = (cos(Double(i)), sin(Double(i)), 1) }
-                    let overlap = diameter + gap - d
-                    guard overlap > 0 else { continue }
-                    let push = overlap / 2 / d
-                    places[i].point.x -= dx * push; places[i].point.y -= dy * push
-                    places[j].point.x += dx * push; places[j].point.y += dy * push
-                }
-                var dx = places[i].point.x - center.x, dy = places[i].point.y - center.y
-                var d = (dx * dx + dy * dy).squareRoot()
-                if d < 0.01 { (dx, dy, d) = (0, 1, 1) }
-                let overlap = orbClearance + r - d
-                if overlap > 0 {
-                    places[i].point.x += dx / d * overlap; places[i].point.y += dy / d * overlap
-                }
-            }
-            places.indices.forEach(clamp)
-        }
-        return places
-    }
-}
-
-/// The shown positions, easing toward the targets (time constant `lag`) and never faster than
-/// `maxSpeed`, kept between frames. Orbits alone move bubbles about 15 pt a second; the push-apart
-/// can move a target much faster when crowded bubbles shuffle, and that's what looked like a jump.
-/// A bubble that's new (or the first frame) starts at its target.
-final class OrbitMotion {
-    static let lag = 0.3
-    static let maxSpeed = 90.0
-    private var shown: [String: CGPoint] = [:]
+    private(set) var bodies: [String: Body] = [:]
     private var lastTime: Double?
     private var lastSize: CGSize?
 
-    /// A new size (the first real layout, rotation) starts every bubble at its target: easing
-    /// from the old layout crawled them out from the centre at launch.
-    func follow(_ targets: [OrbitLayout.Place], ids: [String], at t: Double, size: CGSize = .zero,
-                snap: Bool) -> [OrbitLayout.Place] {
-        if size != lastSize { shown = [:]; lastSize = size }
-        let dt = lastTime.map { min(max(t - $0, 0), 0.1) } ?? 0
-        lastTime = t
-        let k = snap ? 1 : 1 - exp(-dt / Self.lag)
-        var next: [String: CGPoint] = [:]
-        let places = zip(targets, ids).map { target, id -> OrbitLayout.Place in
-            var place = target
-            if let from = shown[id] {
-                var dx = (target.point.x - from.x) * k, dy = (target.point.y - from.y) * k
-                // Never faster than maxSpeed, however far the target moved.
-                let step = (dx * dx + dy * dy).squareRoot(), limit = Self.maxSpeed * dt
-                if !snap, step > limit, step > 0 { dx *= limit / step; dy *= limit / step }
-                place.point = CGPoint(x: from.x + dx, y: from.y + dy)
-            }
-            next[id] = place.point
-            return place
+    static func radius(_ id: String) -> Double {
+        // Sizes vary a little per concept, the same every launch.
+        let h = id.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
+        return 27 + Double(h % 9)
+    }
+
+    /// Ellipse half-axes the rings sit on: as wide as the screen allows, a little taller.
+    static func axes(_ size: CGSize) -> (Double, Double) {
+        let ax = max(orbRadius + 40, size.width / 2 - 40)
+        return (ax, min(max(size.height / 2 - 40, ax), ax * 1.6))
+    }
+
+    static func ringRadii(_ ring: Double, ax: Double, ay: Double) -> (Double, Double) {
+        let inner = orbRadius + 34
+        return (inner + (ax - inner) * ring, inner + (ay - inner) * ring)
+    }
+
+    /// The bubbles' places at time `t`, in `ids` order. New bubbles (and every bubble after a
+    /// size change) start spread round their rings, still.
+    func step(ids: [String], to t: Double, in size: CGSize, frozen: Bool = false) -> [Body] {
+        if size != lastSize { bodies = [:]; lastSize = size }
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let (ax, ay) = Self.axes(size)
+        for (index, id) in ids.enumerated() where bodies[id] == nil {
+            let ring = [0.2, 0.75, 0.45][index % 3] + Double(index / 3) * 0.04
+            let angle = Double(index) * 2.39996 // golden angle: spread evenly at any count
+            let (rx, ry) = Self.ringRadii(ring, ax: ax, ay: ay)
+            bodies[id] = Body(point: CGPoint(x: center.x + cos(angle) * rx, y: center.y + sin(angle) * ry),
+                              radius: Self.radius(id), ring: ring, seed: Double(index))
         }
-        shown = next
-        return places
+        let keep = Set(ids)
+        bodies = bodies.filter { keep.contains($0.key) }
+        defer { lastTime = t }
+        if !frozen, let last = lastTime, size.width > 0 {
+            var remaining = min(max(t - last, 0), 0.1)
+            while remaining > 0 {
+                let dt = min(remaining, 1.0 / 60)
+                advance(ids: ids, dt: dt, t: t, center: center, size: size, ax: ax, ay: ay)
+                remaining -= dt
+            }
+        }
+        return ids.compactMap { bodies[$0] }
+    }
+
+    private func advance(ids: [String], dt: Double, t: Double, center: CGPoint, size: CGSize, ax: Double, ay: Double) {
+        let list = ids.compactMap { id in bodies[id].map { (id, $0) } }
+        var forces = [CGVector](repeating: .zero, count: list.count)
+        for (k, (_, b)) in list.enumerated() {
+            var fx = 0.0, fy = 0.0
+            let dx = b.point.x - center.x, dy = b.point.y - center.y
+            let d = max((dx * dx + dy * dy).squareRoot(), 0.01)
+            let ux = dx / d, uy = dy / d
+            // Its ring breathes a little, so the swirl never settles into a still pattern.
+            let ring = min(1, max(0, b.ring + 0.08 * sin(t * 0.21 + b.seed * 1.3)))
+            let (rx, ry) = Self.ringRadii(ring, ax: ax, ay: ay)
+            let ringRadius = 1 / ((ux / rx) * (ux / rx) + (uy / ry) * (uy / ry)).squareRoot()
+            fx += ux * (ringRadius - d) * Self.ringPull
+            fy += uy * (ringRadius - d) * Self.ringPull
+            // Along the swirl (clockwise on screen), a little slower further out.
+            let speed = Self.swirlSpeed * (0.8 + 0.4 * (1 - ring))
+            let along = b.velocity.dx * -uy + b.velocity.dy * ux
+            fx += -uy * (speed - along) * Self.swirlPull
+            fy += ux * (speed - along) * Self.swirlPull
+            // The orb: a soft push once a bubble reaches past its allowed overlap.
+            let orbDepth = Self.orbRadius + b.radius - Self.orbOverlap - d
+            if orbDepth > 0 { fx += ux * orbDepth * Self.push; fy += uy * orbDepth * Self.push }
+            // The screen's edges.
+            let r = b.radius + Self.margin
+            if b.point.x < r { fx += (r - b.point.x) * Self.push }
+            if b.point.x > size.width - r { fx -= (b.point.x - size.width + r) * Self.push }
+            if b.point.y < r { fy += (r - b.point.y) * Self.push }
+            if b.point.y > size.height - r { fy -= (b.point.y - size.height + r) * Self.push }
+            forces[k] = CGVector(dx: fx, dy: fy)
+        }
+        // Each other: soft, so passing bubbles brush rather than bounce.
+        for i in list.indices {
+            for j in list.indices where j > i {
+                let (a, b) = (list[i].1, list[j].1)
+                var dx = b.point.x - a.point.x, dy = b.point.y - a.point.y
+                var d = (dx * dx + dy * dy).squareRoot()
+                if d < 0.01 { (dx, dy, d) = (cos(a.seed), sin(a.seed), 1) }
+                let depth = a.radius + b.radius + 4 - d
+                guard depth > 0 else { continue }
+                let f = depth * Self.push * 0.5 / d
+                forces[i].dx -= dx * f; forces[i].dy -= dy * f
+                forces[j].dx += dx * f; forces[j].dy += dy * f
+            }
+        }
+        for (k, (id, var b)) in list.enumerated() {
+            let f = forces[k]
+            b.velocity.dx += (f.dx - b.velocity.dx * Self.damping) * dt
+            b.velocity.dy += (f.dy - b.velocity.dy * Self.damping) * dt
+            let v = (b.velocity.dx * b.velocity.dx + b.velocity.dy * b.velocity.dy).squareRoot()
+            if v > Self.maxSpeed { b.velocity.dx *= Self.maxSpeed / v; b.velocity.dy *= Self.maxSpeed / v }
+            b.point.x += b.velocity.dx * dt
+            b.point.y += b.velocity.dy * dt
+            bodies[id] = b
+        }
     }
 }
 
-/// One bubble: the concept's picture in a circle, or its symbol while the picture is made.
+/// One soap bubble with the concept's picture floating inside (its symbol while the picture is
+/// being made): a faint film, an iridescent rim, a bright window highlight and a small glint.
 struct MemoryBubble: View {
-    static let diameter: Double = 64
     let concept: MemoryConcept
     let image: UIImage?
+    var diameter: Double = 64
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             ZStack {
-                Circle().fill(Color(.secondarySystemBackground))
+                // The film: almost clear, a touch brighter toward the rim.
+                Circle().fill(RadialGradient(colors: [.white.opacity(0.04), .white.opacity(0.10), .white.opacity(0.32)],
+                                             center: .center, startRadius: 0, endRadius: diameter / 2))
+                Circle().fill(RadialGradient(colors: [.clear, .cyan.opacity(0.10), .purple.opacity(0.14)],
+                                             center: UnitPoint(x: 0.35, y: 0.3), startRadius: diameter * 0.2,
+                                             endRadius: diameter * 0.55))
                 if let image {
                     Image(uiImage: image)
                         .resizable()
-                        .scaledToFill()
-                        // The pictures are drawn to fill a circle; a little zoom trims their edges.
-                        .scaleEffect(1.08)
+                        .scaledToFit()
+                        .frame(width: diameter * 0.8, height: diameter * 0.8)
                         .transition(.opacity)
                 } else {
                     Image(systemName: concept.symbol)
-                        .font(.title3.weight(.semibold))
+                        .font(.system(size: diameter * 0.32, weight: .semibold))
                         .foregroundStyle(.tint)
                 }
+                // The rim: a thin film of colour that shifts round the bubble.
+                Circle().strokeBorder(
+                    AngularGradient(colors: [.cyan, .blue, .purple, .pink, .orange, .yellow, .mint, .cyan], center: .center),
+                    lineWidth: 1.6)
+                    .opacity(0.55)
+                Circle().strokeBorder(.white.opacity(0.5), lineWidth: 0.6)
+                // The window highlight up and left, and a small glint low on the right.
+                Ellipse()
+                    .fill(LinearGradient(colors: [.white.opacity(0.85), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
+                    .frame(width: diameter * 0.46, height: diameter * 0.24)
+                    .rotationEffect(.degrees(-28))
+                    .offset(x: -diameter * 0.15, y: -diameter * 0.25)
+                Circle()
+                    .fill(.white.opacity(0.6))
+                    .frame(width: diameter * 0.09, height: diameter * 0.09)
+                    .offset(x: diameter * 0.26, y: diameter * 0.24)
             }
-            .frame(width: Self.diameter, height: Self.diameter)
-            .clipShape(Circle())
-            .overlay(Circle().strokeBorder(.white.opacity(0.6), lineWidth: 1.5))
-            .shadow(color: .black.opacity(0.15), radius: 8, y: 3)
+            .frame(width: diameter, height: diameter)
+            .compositingGroup()
+            .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
+            .contentShape(Circle())
             .animation(.easeInOut(duration: 0.4), value: image != nil)
         }
         .buttonStyle(.plain)
