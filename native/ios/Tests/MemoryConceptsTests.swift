@@ -109,13 +109,12 @@ final class MemoryConceptsTests: XCTestCase {
         XCTAssertEqual(format?["strict"] as? Bool, true)
     }
 
-    /// Before there are concepts of their own, new users see Pixie's starters, short enough
-    /// for a bubble.
-    func testStartersFillTheOrbitUntilThereAreConcepts() {
-        XCTAssertFalse(MemoryConcepts.starters.isEmpty)
-        XCTAssertLessThanOrEqual(MemoryConcepts.starters.count, MemoryConcepts.maxConcepts)
-        XCTAssertTrue(MemoryConcepts.starters.allSatisfy { $0.label.count <= MemoryConcepts.labelLimit })
-        XCTAssertEqual(MemoryConcepts.shortLabel("Play a song by Fleetwood Mac on Spotify"), "Play a song by…")
+    /// No starters: a new user sees only the orb, and memories show up over time.
+    @MainActor
+    func testNothingFloatsUntilThereAreMemories() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        XCTAssertEqual(MemoryConceptStore(url: url).concepts, [])
+        XCTAssertEqual(MemoryConcepts.inputs(memory: Memory(), logs: []), [])
     }
 
     /// The server holds the same prompt for invite codes (server/src/index.js).
@@ -171,6 +170,47 @@ final class MemoryConceptsTests: XCTestCase {
         XCTAssertGreaterThan(travelled / 12 / 120, 5)
     }
 
+    /// The wind lulls, gathers and lets go, smoothly and for ever, and still carries the swirl.
+    func testBreathLullsAndSurgesWithoutSteps() {
+        let values = stride(from: 800_000_000.0, to: 800_000_034, by: 1.0 / 30).map(BubbleSwirl.breath)
+        XCTAssertEqual(values.min()!, 0.6, accuracy: 0.01)
+        XCTAssertEqual(values.max()!, 1.4, accuracy: 0.01)
+        XCTAssertLessThan(zip(values, values.dropFirst()).map { abs($1 - $0) }.max()!, 0.03)
+    }
+
+    /// Clouds on the horizon leave on the right and come back on the left only out of sight,
+    /// and keep out of the part of the sky where the memories float.
+    func testHorizonCloudsWrapOutOfSightAndStayLow() {
+        for bank in MemorySky.banks {
+            XCTAssertGreaterThanOrEqual(bank.y, 0.8)
+            let width = bank.width * 400
+            var last = MemorySky.x(bank, at: 800_000_000, across: 400)
+            for i in 1...20_000 {
+                let x = MemorySky.x(bank, at: 800_000_000 + Double(i) / 30, across: 400)
+                if x < last {
+                    XCTAssertGreaterThanOrEqual(last, 400 + width / 2 - 1)
+                    XCTAssertLessThanOrEqual(x, -width / 2 + 1)
+                } else { XCTAssertLessThan(x - last, 1) }
+                last = x
+            }
+        }
+    }
+
+    /// A memory that turns up later starts to appear then, not when the screen opened, and every
+    /// cloud picture it may use is in the app.
+    @MainActor
+    func testMemoriesArriveWhenTheyTurnUp() {
+        let swirl = BubbleSwirl(), size = CGSize(width: 393, height: 560)
+        let first = BubbleSwirl.Spec(id: "a", ring: 0.2, radius: 30), later = BubbleSwirl.Spec(id: "b", ring: 0.6, radius: 30)
+        _ = swirl.step([first], to: 1000, in: size)
+        let bodies = swirl.step([first, later], to: 1300, in: size)
+        XCTAssertLessThan(bodies[0].born, 1001)
+        XCTAssertGreaterThan(bodies[1].born, 1300)
+        for i in 0..<MemoryNest.clouds { XCTAssertNotNil(UIImage(named: "MemoryCloud\(i)")) }
+        for i in 0..<MemoryNest.wisps { XCTAssertNotNil(UIImage(named: "MemoryWisp\(i)")) }
+        for bank in MemorySky.banks { XCTAssertNotNil(UIImage(named: "MemoryBank\(bank.image)")) }
+    }
+
     /// Pictures: the server makes them in the same style, and both replies are read.
     func testImagePromptMatchesServerAndRepliesAreRead() throws {
         let server = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -186,14 +226,6 @@ final class MemoryConceptsTests: XCTestCase {
         XCTAssertEqual(MemoryImages.imageData(["data": [["b64_json": "aGVsbG8="]]]), Data("hello".utf8))
         XCTAssertNil(MemoryImages.imageData(["data": []]))
         XCTAssertEqual(MemoryImages.fileName("A Puck"), MemoryImages.fileName("a puck"))
-    }
-
-    /// Every starter bubble has its picture in the app, so a new user sees pictures too.
-    @MainActor
-    func testStartersShipTheirPictures() {
-        for starter in MemoryConcepts.starters {
-            XCTAssertNotNil(starter.asset.flatMap { UIImage(named: $0) }, starter.label)
-        }
     }
 
     /// The model's description of the picture is kept; old saved concepts use their label.

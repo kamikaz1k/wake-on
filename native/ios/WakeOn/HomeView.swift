@@ -94,7 +94,7 @@ struct HomeView: View {
     @ViewBuilder private var idle: some View {
         Group {
             if voice.keySource != "missing" {
-                MemoryOrbit(bubbles: concepts.bubbles, enabled: network.isUp, start: { concept in
+                MemoryOrbit(bubbles: concepts.concepts, enabled: network.isUp, start: { concept in
                     withAnimation(Self.orbFlight) { voice.start(trigger: "in_app", prompt: concept.prompt) }
                 }) {
                     if voice.voiceNote?.recording != true {
@@ -113,10 +113,14 @@ struct HomeView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { talkBar }
+        .background { if hasSky { MemorySky() } }
         // The whole idle screen, not just the banner: scoped to the banner, the orb and the chat
         // jumped 40-54 pt in one frame as it came and went (2026-11-27).
         .animation(.easeInOut(duration: 0.35), value: network.isUp)
     }
+
+    /// Set up and between calls: the orb floats in the sky. The set-up screen is plain.
+    private var hasSky: Bool { voice.keySource != "missing" && voice.phase == .idle }
 
     private var suggestions: some View {
         ScrollView {
@@ -167,10 +171,11 @@ struct HomeView: View {
                         VoiceNoteCard(note: note, online: network.isUp,
                                       resume: { voice.resumeVoiceNote() }, discard: { voice.discardVoiceNote() })
                     }
-                    Text(network.isUp ? "Tap the orb, or press the Action Button.\nSay “bye” to hang up."
-                                      : "Pixie needs an internet connection.")
+                    Text(!network.isUp ? "Pixie needs an internet connection."
+                         : concepts.concepts.isEmpty ? "Tap the orb to talk.\nWhat you tell \(Agent.name) gathers here."
+                         : "Tap the orb, or press the Action Button.\nSay “bye” to hang up.")
                         .multilineTextAlignment(.center)
-                        .font(.footnote).foregroundStyle(.secondary)
+                        .font(.footnote).foregroundStyle(.primary.opacity(0.8))
                 }
             case .connecting, .live, .ending:
                 // iOS 17 has no live chat view: plain call controls.
@@ -183,8 +188,8 @@ struct HomeView: View {
             }
         }
         .padding(.horizontal).padding(.vertical, 10)
-        // The orb sits on the page's own background, not in a grey bar.
-        .background(Color(.systemBackground))
+        // Straight on the sky; the set-up screen scrolls under it, so there it's the page's colour.
+        .background(hasSky ? Color.clear : Color(.systemBackground))
     }
 
     /// The start button: the call's orb at rest. Tapping it starts a chat, and the orb grows into

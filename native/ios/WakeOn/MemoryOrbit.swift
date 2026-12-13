@@ -1,14 +1,15 @@
 import SwiftUI
 
-/// The home screen between chats: the orb in the middle, and soap bubbles holding pictures of
-/// things from Pixie's memory (`MemoryConceptStore`, `MemoryImages`) swirling slowly round it.
-/// Fresher concepts sit nearer the orb and often mentioned ones are bigger (`BubbleSwirl.layout`).
-/// Tapping a bubble opens where it came from (`MemoryDetailSheet`), with a button to ask Pixie.
+/// The home screen between chats: the orb in the middle of a quiet sky (`MemorySky`), and things
+/// from Pixie's memory (`MemoryConceptStore`) resting in small clouds (`MemoryNest`) that swirl
+/// slowly round it. With no memories there's only the sky and the orb; they gather over time.
+/// Fresher concepts sit nearer the orb, older ones further out and fainter, and often mentioned
+/// ones are bigger (`BubbleSwirl.layout`). Tapping one opens where it came from
+/// (`MemoryDetailSheet`), with a button to ask Pixie.
 ///
-/// The motion is a small simulation (`BubbleSwirl`): every bubble is drawn toward its own ring
+/// The motion is a small simulation (`BubbleSwirl`): every cloud is drawn toward its own ring
 /// round the orb and nudged along it, so they swirl the same way, and they push each other, the
-/// orb and the screen's edges away softly. Soft pushes let bubbles brush past one another and
-/// the orb's rim instead of bouncing, and velocities change gradually, so nothing jumps.
+/// orb and the screen's edges away softly. The nudge breathes like wind, lulling and gathering.
 ///
 /// Motion stops with Reduce Motion and while the app isn't active. It runs at 30 frames a
 /// second: the swirl is slow, and the orb next to it already costs a share of the CPU.
@@ -18,10 +19,17 @@ struct MemoryOrbit<Orb: View>: View {
     let start: (MemoryConcept) -> Void
     @ViewBuilder let orb: () -> Orb
 
+    /// A bell curve: a two-colour gradient showed its edge.
+    private static var clearing: [Gradient.Stop] {
+        (0...10).map { i in
+            let r = Double(i) / 10
+            return .init(color: MemorySky.clearing.opacity(0.6 * (exp(-r * r * 4.5) - exp(-4.5))), location: r)
+        }
+    }
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var images = MemoryImages.shared
-    @State private var appeared = Date()
     @State private var swirl = BubbleSwirl()
     @State private var selected: MemoryConcept?
     /// Asked from the sheet: the call starts once the sheet has gone.
@@ -30,27 +38,27 @@ struct MemoryOrbit<Orb: View>: View {
     var body: some View {
         GeometryReader { proxy in
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { timeline in
-                let t = timeline.date.timeIntervalSince(appeared)
+                let t = timeline.date.timeIntervalSinceReferenceDate
                 let shown = swirl.step(BubbleSwirl.layout(bubbles, now: timeline.date), to: t, in: proxy.size, frozen: reduceMotion)
                 ZStack {
-                    orb().zIndex(0)
-                    ForEach(Array(zip(bubbles, shown)), id: \.0) { bubble, body in
-                        let index = bubbles.firstIndex(of: bubble) ?? 0
-                        let appear = reduceMotion ? 1 : min(1, max(0, (t - 0.15 - Double(index) * 0.07) / 0.6))
-                        MemoryBubble(concept: bubble, image: images.image(for: bubble), diameter: body.radius * 2) { selected = bubble }
+                    // The air clears round the orb.
+                    RadialGradient(stops: Self.clearing, center: .center, startRadius: 0, endRadius: 210)
+                        .frame(width: 420, height: 420)
+                        .allowsHitTesting(false)
+                    orb()
+                    ForEach(Array(zip(bubbles, shown)), id: \.0.id) { bubble, body in
+                        MemoryNest(concept: bubble, image: images.image(for: bubble), diameter: body.radius * 2,
+                                   age: body.ring, arrived: reduceMotion ? .infinity : t - body.born,
+                                   time: reduceMotion ? 0 : t) { selected = bubble }
                             .disabled(!enabled)
-                            .scaleEffect(0.6 + 0.4 * appear)
-                            .opacity(appear)
                             .position(body.point)
-                            .zIndex(1)
-                            .transition(.opacity.combined(with: .scale(scale: 0.6)))
+                            .transition(.opacity)
                     }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
-        .animation(.easeInOut(duration: 0.5), value: bubbles)
-        .onAppear { appeared = Date() }
+        .animation(.easeInOut(duration: 1.6), value: bubbles.map(\.id))
         .sheet(item: $selected, onDismiss: {
             if let concept = asking { asking = nil; start(concept) }
         }) { concept in
@@ -81,6 +89,8 @@ final class BubbleSwirl {
         /// Where on the way out it likes to sit: 0 by the orb, 1 by the screen's edge.
         var ring: Double
         var seed: Double
+        /// When it starts to appear.
+        var born = 0.0
     }
 
     /// The orb's radius, and how far a bubble may reach over its rim before the push gets firm.
@@ -113,7 +123,7 @@ final class BubbleSwirl {
     static let maxRadius = 38.0
 
     /// Fresher concepts sit nearer the orb; size grows with how often it came up and, less, how
-    /// fresh it is. A little per-concept variety keeps equal concepts (the starters) from
+    /// fresh it is. A little per-concept variety keeps equal concepts from
     /// looking stamped out.
     static func layout(_ concepts: [MemoryConcept], now: Date) -> [Spec] {
         concepts.map { concept in
@@ -158,7 +168,8 @@ final class BubbleSwirl {
             let angle = Double(index) * 2.39996 // golden angle: spread evenly at any count
             let (rx, ry) = Self.ringRadii(spec.ring, ax: ax, ay: ay)
             bodies[spec.id] = Body(point: CGPoint(x: center.x + cos(angle) * rx, y: center.y + sin(angle) * ry),
-                                   radius: spec.radius, ring: spec.ring, seed: Double(index))
+                                   radius: spec.radius, ring: spec.ring, seed: Double(index),
+                                   born: t + 0.2 + Double(index) * 0.09)
         }
         let keep = Set(ids)
         bodies = bodies.filter { keep.contains($0.key) }
@@ -172,6 +183,17 @@ final class BubbleSwirl {
             }
         }
         return ids.compactMap { bodies[$0] }
+    }
+
+    /// The wind doesn't blow evenly: it lulls, gathers, lets go in two surges and lingers, about
+    /// every 17 s (the render portfolio's house look). Multiplies the push along the swirl.
+    static func breath(_ t: Double) -> Double {
+        let keys: [(at: Double, value: Double)] = [(0, 0.6), (5, 0.6), (7.5, 1.4), (9.5, 1.0), (11, 1.3), (14, 0.9), (17, 0.6)]
+        let p = t - (t / 17).rounded(.down) * 17
+        let next = keys.firstIndex { $0.at > p } ?? keys.count - 1
+        let (a, b) = (keys[next - 1], keys[next])
+        let u = (p - a.at) / (b.at - a.at)
+        return a.value + (b.value - a.value) * u * u * (3 - 2 * u)
     }
 
     private func advance(ids: [String], dt: Double, t: Double, center: CGPoint, size: CGSize, ax: Double, ay: Double) {
@@ -189,7 +211,7 @@ final class BubbleSwirl {
             fx += ux * (ringRadius - d) * Self.ringPull
             fy += uy * (ringRadius - d) * Self.ringPull
             // Along the swirl (clockwise on screen), a little slower further out.
-            let speed = Self.swirlSpeed * (0.8 + 0.4 * (1 - ring))
+            let speed = Self.swirlSpeed * (0.8 + 0.4 * (1 - ring)) * Self.breath(t)
             let along = b.velocity.dx * -uy + b.velocity.dy * ux
             fx += -uy * (speed - along) * Self.swirlPull
             fy += ux * (speed - along) * Self.swirlPull
@@ -231,56 +253,69 @@ final class BubbleSwirl {
     }
 }
 
-/// One soap bubble with the concept's picture floating inside (its symbol while the picture is
-/// being made). Kept clear and quiet: no tint or shadow, a hairline rim with a hint of
-/// iridescence, and a soft reflection. A tinted film and a rainbow rim looked tacky (2026-12-12).
-struct MemoryBubble: View {
+/// One memory: its picture resting in a small cloud, with a wisp drifting in front so it sits in
+/// the cloud rather than on it. The cloud gathers first and the picture rises into it; until the
+/// picture is made there's only the cloud. Older memories are fainter, sunk into the sky.
+struct MemoryNest: View {
     let concept: MemoryConcept
     let image: UIImage?
     var diameter: Double = 64
+    /// 0 fresh … 1 old.
+    var age = 0.0
+    /// Seconds since it started to appear.
+    var arrived = Double.infinity
+    var time = 0.0
     let action: () -> Void
 
+    static let clouds = 6, wisps = 3
+
+    private static func ease(_ x: Double) -> Double { let u = 1 - min(1, max(0, x)); return 1 - u * u * u }
+
     var body: some View {
+        let seed = Int(BubbleSwirl.hash(concept.label) % 997), phase = Double(seed)
+        let cloud = Self.ease(arrived / 1.4), picture = Self.ease((arrived - 0.7) / 0.9), wisp = Self.ease((arrived - 1.1) / 0.8)
         Button(action: action) {
             ZStack {
-                // Clear inside: only a faint brightening at the very edge, where a real film
-                // catches the light.
-                Circle().fill(RadialGradient(colors: [.clear, .white.opacity(0.09)],
-                                             center: .center, startRadius: diameter * 0.40, endRadius: diameter / 2))
+                Image("MemoryCloud\(seed % Self.clouds)")
+                    .resizable().scaledToFit()
+                    .frame(width: diameter * 3.1)
+                    .offset(y: diameter * 0.02)
+                    .scaleEffect(0.7 + 0.3 * cloud)
+                    .opacity(cloud)
                 if let image {
                     Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: diameter * 0.72, height: diameter * 0.72)
+                        .resizable().scaledToFit()
+                        .frame(width: diameter * 0.86, height: diameter * 0.86)
+                        // The pictures are lit by the afternoon sun; at night they're moonlit.
+                        .colorMultiply(MemorySky.pictureLight)
+                        .offset(y: -diameter * 0.10 + 10 * (1 - picture))
+                        .opacity(picture)
                         .transition(.opacity)
-                } else {
-                    Image(systemName: concept.symbol)
-                        .font(.system(size: diameter * 0.3, weight: .regular))
-                        .foregroundStyle(.secondary)
                 }
-                // The rim: a hairline, with only a hint of colour where the film thins.
-                Circle().strokeBorder(.primary.opacity(0.14), lineWidth: 0.75)
-                Circle().strokeBorder(
-                    AngularGradient(colors: [.clear, .cyan, .clear, .pink, .clear, .yellow, .clear], center: .center),
-                    lineWidth: 1)
-                    .opacity(0.22)
-                // A soft window reflection, up and left.
-                Ellipse()
-                    .fill(LinearGradient(colors: [.white.opacity(0.55), .white.opacity(0)], startPoint: .top, endPoint: .bottom))
-                    .frame(width: diameter * 0.38, height: diameter * 0.18)
-                    .rotationEffect(.degrees(-30))
-                    .offset(x: -diameter * 0.17, y: -diameter * 0.27)
-                    .blendMode(.plusLighter)
+                Image("MemoryWisp\(seed % Self.wisps)")
+                    .resizable().scaledToFit()
+                    .frame(width: diameter * 2.7)
+                    .offset(x: 2 * sin(time * 2 * .pi / 11 + phase), y: diameter * 0.27)
+                    .opacity(wisp)
             }
-            .frame(width: diameter, height: diameter)
-            .compositingGroup()
+            .offset(y: 2 * sin(time * 2 * .pi / 7 + phase))
+            .opacity(1 - 0.4 * age)
+            .frame(width: max(44, diameter), height: max(44, diameter))
             .contentShape(Circle())
-            .animation(.easeInOut(duration: 0.4), value: image != nil)
+            .animation(.easeInOut(duration: 0.9), value: image != nil)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(NestPress())
         .accessibilityLabel(concept.label)
         .accessibilityHint("Shows what \(Agent.name) remembers about it")
         .accessibilityIdentifier("memory-bubble")
+    }
+
+    private struct NestPress: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed ? 0.94 : 1)
+                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        }
     }
 }
 
@@ -300,8 +335,9 @@ struct MemoryDetailSheet: View {
         NavigationStack {
             List {
                 Section {
-                    VStack(spacing: 10) {
-                        MemoryBubble(concept: concept, image: image, diameter: 112) {}
+                    VStack(spacing: 4) {
+                        MemoryNest(concept: concept, image: image, diameter: 72) {}
+                            .padding(.vertical, 8)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                         Text(concept.label).font(.title2.bold()).multilineTextAlignment(.center)
@@ -311,7 +347,8 @@ struct MemoryDetailSheet: View {
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .listRowBackground(Color.clear)
+                    .padding(.bottom, 6)
+                    .listRowBackground(MemorySky.gradient)
                 }
                 if !memories.isEmpty {
                     Section("Remembered") {
@@ -335,13 +372,8 @@ struct MemoryDetailSheet: View {
                         }
                     }
                 }
-                if concept.sources?.isEmpty ?? true {
-                    Section {
-                        Text("Something to try. Your own topics appear here once \(Agent.name) remembers a few things.")
-                            .foregroundStyle(.secondary)
-                    }
-                }
             }
+            .contentMargins(.top, 4, for: .scrollContent)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

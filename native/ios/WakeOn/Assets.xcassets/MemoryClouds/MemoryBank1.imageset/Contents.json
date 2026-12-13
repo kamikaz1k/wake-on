@@ -1,0 +1,24 @@
+{
+ "images": [
+  {
+   "filename": "MemoryBank1-light.png",
+   "idiom": "universal",
+   "scale": "3x"
+  },
+  {
+   "filename": "MemoryBank1-dark.png",
+   "idiom": "universal",
+   "scale": "3x",
+   "appearances": [
+    {
+     "appearance": "luminosity",
+     "value": "dark"
+    }
+   ]
+  }
+ ],
+ "info": {
+  "author": "xcode",
+  "version": 1
+ }
+}

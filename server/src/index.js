@@ -70,10 +70,11 @@ const IMAGE_MODEL = "gpt-image-2.6-flare";
 const IMAGES_URL = "https://api.openai.com/v1/images/generations";
 const MAX_IMAGE_SUBJECT = 200;
 // The app's MemoryImages.prompt, word for word (MemoryConceptsTests checks).
-const imagePrompt = (subject) => `A single ${subject}, as a small minimal matte ceramic sculpture in a muted, sophisticated ` +
-  "palette (warm white, sand, sage, slate, terracotta), simplified elegant forms, soft diffused " +
-  "studio light, quiet and understated like a modern design museum piece. Isolated on a fully " +
-  "transparent background: no backdrop, no floor, no cast shadow, no circle or frame. No text, " +
+const imagePrompt = (subject) => `A single ${subject}, as a small simplified sculpture in unglazed matte porcelain, warm white with one muted accent ` +
+  "colour (terracotta, sage, indigo or ochre). Lit by a low warm afternoon sun from the upper left: " +
+  "soft cream highlights, cool periwinkle-violet shadows, a thin warm rim on the lit edge. Calm, " +
+  "slightly hazy air, like an object in a painted anime sky. No gloss, no outline. Isolated on a fully " +
+  "transparent background: no backdrop, no floor, no cast shadow, no cloud, no circle or frame. No text, " +
   "letters, logos or faces.";
 const MAX_CONCEPT_LINE = 400;
 

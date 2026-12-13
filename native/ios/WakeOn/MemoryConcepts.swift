@@ -9,7 +9,7 @@ import UIKit
 ///
 /// One small model call picks them, only when the memory or the recent chats changed and at
 /// most every `minInterval`, then they're kept in Application Support/memory-concepts.json.
-/// Until there are some (a new user, no network yet) the bubbles are Pixie's starter prompts.
+/// Until there are some there's only the orb: memories show up over time.
 struct MemoryConcept: Codable, Equatable, Hashable, Identifiable {
     /// A memory note, a summary of older notes, or the first thing said in a chat.
     struct Source: Codable, Equatable, Hashable {
@@ -28,8 +28,6 @@ struct MemoryConcept: Codable, Equatable, Hashable, Identifiable {
     var prompt: String
     /// What its picture shows (one simple object or scene), for the image model.
     var image: String? = nil
-    /// A picture shipped in the app instead of a generated one (the starters').
-    var asset: String? = nil
 
     /// Where it came from, newest first (optional: concepts saved before 2026-12-12 have none).
     var sources: [Source]? = nil
@@ -108,29 +106,6 @@ enum MemoryConcepts {
         "required": ["concepts"],
         "additionalProperties": false,
     ]
-
-    /// Pixie's starter prompts, for before there are concepts of the user's own.
-    static let starters: [MemoryConcept] = Onboarding.starters
-        .filter { !$0.tools.contains("send_feedback") }
-        .prefix(maxConcepts)
-        .enumerated()
-        .map { index, starter in
-            MemoryConcept(label: shortLabel(starter.text), symbol: starter.icon, prompt: starter.text,
-                          asset: "MemoryStarter\(index)")
-        }
-
-    /// "Play a song by Fleetwood Mac on Spotify" → "Play a song by Fleetwood…": starters are
-    /// sentences; bubbles want a few words.
-    static func shortLabel(_ text: String) -> String {
-        let words = text.split(separator: " ")
-        var label = ""
-        for word in words {
-            let next = label.isEmpty ? String(word) : label + " " + word
-            if next.count > labelLimit - 2 { return label + "…" }
-            label = next
-        }
-        return label
-    }
 
     // MARK: Input
 
@@ -263,9 +238,6 @@ final class MemoryConceptStore: ObservableObject {
             .appendingPathComponent("memory-concepts.json")
     }
 
-    /// The user's own concepts, else the starters.
-    var bubbles: [MemoryConcept] { concepts.isEmpty ? MemoryConcepts.starters : concepts }
-
     /// Whether these lines need a new call: they changed, and the last call was a while ago
     /// (or there's nothing yet).
     nonisolated static func needsRefresh(_ saved: Saved?, fingerprint: String, now: Date) -> Bool {
@@ -275,12 +247,18 @@ final class MemoryConceptStore: ObservableObject {
     }
 
     /// Asks for new concepts when the memory or recent chats changed. Nothing to go on (no
-    /// notes, no chats) keeps the starters without a call.
+    /// notes, no chats) makes no call.
     func refreshIfNeeded(memory: Memory, logs: [ChatLog]) {
         // Pictures a refresh couldn't finish (offline, the app closed) are made next time.
         if let credential = OpenAIKeyStore.load()?.key { MemoryImages.shared.fetchMissing(for: concepts, credential: credential) }
         let inputs = MemoryConcepts.inputs(memory: memory, logs: logs)
         let lines = MemoryConcepts.lines(inputs)
+        if lines.isEmpty, !concepts.isEmpty, saved?.fingerprint != "debug" {
+            // Everything was deleted: so are the bubbles made from it.
+            saved = nil
+            concepts = []
+            try? FileManager.default.removeItem(at: url)
+        }
         guard !lines.isEmpty, !refreshing, let credential = OpenAIKeyStore.load()?.key else { return }
         let fingerprint = MemoryConcepts.fingerprint(lines)
         guard Self.needsRefresh(saved, fingerprint: fingerprint, now: Date()) else { return }

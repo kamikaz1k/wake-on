@@ -5,7 +5,7 @@ import UIKit
 /// The pictures in the home screen's bubbles: one per concept, made once by OpenAI's image model
 /// in a fixed style, shrunk to `pixels` (PNG, transparent around the object) and kept in Application Support/memory-images, named by
 /// a hash of what it shows. Only concepts without a picture cost anything; pictures no concept
-/// uses any more are deleted. The starters' pictures ship in the app (`MemoryStarter<n>`).
+/// uses any more are deleted.
 @MainActor
 final class MemoryImages: ObservableObject {
     static let shared = MemoryImages()
@@ -16,14 +16,15 @@ final class MemoryImages: ObservableObject {
     static let concurrent = 3
     static let endpoint = URL(string: "https://api.openai.com/v1/images/generations")!
 
-    /// Kept word for word in the server (server/src/index.js, imagePrompt). Matte ceramic in muted
-    /// colours: the glossy soft-3D style looked cheap (2026-12-12). The object floats inside a clear
-    /// bubble, so the picture has a transparent background.
+    /// Kept word for word in the server (server/src/index.js, imagePrompt). Porcelain lit by the
+    /// clouds' own sun, so it belongs in the sky (glossy soft 3D looked cheap, 2026-12-12). The
+    /// object rests in a cloud, so the picture has a transparent background.
     nonisolated static func prompt(_ subject: String) -> String {
-        "A single \(subject), as a small minimal matte ceramic sculpture in a muted, sophisticated " +
-            "palette (warm white, sand, sage, slate, terracotta), simplified elegant forms, soft diffused " +
-            "studio light, quiet and understated like a modern design museum piece. Isolated on a fully " +
-            "transparent background: no backdrop, no floor, no cast shadow, no circle or frame. No text, " +
+        "A single \(subject), as a small simplified sculpture in unglazed matte porcelain, warm white with one muted accent " +
+            "colour (terracotta, sage, indigo or ochre). Lit by a low warm afternoon sun from the upper left: " +
+            "soft cream highlights, cool periwinkle-violet shadows, a thin warm rim on the lit edge. Calm, " +
+            "slightly hazy air, like an object in a painted anime sky. No gloss, no outline. Isolated on a fully " +
+            "transparent background: no backdrop, no floor, no cast shadow, no cloud, no circle or frame. No text, " +
             "letters, logos or faces."
     }
 
@@ -51,16 +52,15 @@ final class MemoryImages: ObservableObject {
     }
 
     /// Bumped when the style changes, so pictures in the old style are made again.
-    nonisolated static let styleVersion = 3
+    nonisolated static let styleVersion = 4
 
     nonisolated static func fileName(_ subject: String) -> String {
         let key = "\(styleVersion)|" + subject.lowercased()
         return SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".png"
     }
 
-    /// The concept's picture: shipped, cached in memory, or on disk. Nil while it's being made.
+    /// The concept's picture: cached in memory, or on disk. Nil while it's being made.
     func image(for concept: MemoryConcept) -> UIImage? {
-        if let asset = concept.asset { return UIImage(named: asset) }
         let name = Self.fileName(concept.imageSubject)
         if let image = images[name] { return image }
         guard let image = UIImage(contentsOfFile: folder.appendingPathComponent(name).path) else { return nil }
@@ -71,7 +71,7 @@ final class MemoryImages: ObservableObject {
     /// Makes the pictures these concepts don't have yet, a few at a time, and deletes ones no
     /// concept shows any more.
     func fetchMissing(for concepts: [MemoryConcept], credential: String) {
-        let subjects = concepts.filter { $0.asset == nil }.map(\.imageSubject)
+        let subjects = concepts.map(\.imageSubject)
         let keep = Set(subjects.map(Self.fileName))
         for file in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !keep.contains(file) {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(file))
