@@ -234,6 +234,8 @@ struct SettingsView: View {
     @AppStorage(ThinkingSound.enabledKey) private var thinkingSound = true
     @AppStorage(AIConsent.key) private var openAIConsent = false
     @AppStorage(Onboarding.doneKey) private var onboardingDone = true
+    @AppStorage(Orrery.elevationKey) private var orbitElevation = Orrery.defaultElevation
+    @AppStorage(Orrery.rollKey) private var orbitRoll = Orrery.defaultRoll
     @Environment(\.dismiss) private var dismiss
     @State private var showDeveloper = false
     @State private var copiedBuild = false
@@ -270,6 +272,29 @@ struct SettingsView: View {
                         .accessibilityIdentifier("settings-contacts")
                 } header: { Text(Agent.name) } footer: {
                     Text("A soft sound plays while \(Agent.name) looks something up. With contacts on, \(Agent.name) can find people and offer to call them; iOS asks for access the first time.")
+                }
+
+                Section {
+                    VStack(alignment: .leading, spacing: 2) {
+                        LabeledContent("Orbit tilt", value: "\(Int(orbitElevation.rounded()))°")
+                        Slider(value: $orbitElevation, in: 0...90, step: 1)
+                            .accessibilityLabel("Orbit tilt")
+                            .accessibilityIdentifier("settings-orbit-tilt")
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        LabeledContent("Orbit turn", value: "\(Int(orbitRoll.rounded()))°")
+                        Slider(value: $orbitRoll, in: -45...45, step: 1)
+                            .accessibilityLabel("Orbit turn")
+                            .accessibilityIdentifier("settings-orbit-turn")
+                    }
+                    if orbitElevation != Orrery.defaultElevation || orbitRoll != Orrery.defaultRoll {
+                        Button("Reset orbits") {
+                            orbitElevation = Orrery.defaultElevation
+                            orbitRoll = Orrery.defaultRoll
+                        }
+                    }
+                } header: { Text("Home screen") } footer: {
+                    Text("Memories circle the orb. Tilt 90° shows their orbits from straight above, as circles, and 0° edge-on. Turn 0° keeps them level.")
                 }
 
                 Section {

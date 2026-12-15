@@ -1,18 +1,19 @@
 import SwiftUI
 
 /// The home screen between chats: the orb in the middle of a quiet sky (`MemorySky`), and things
-/// from Pixie's memory (`MemoryConceptStore`) resting in small clouds (`MemoryNest`) that swirl
-/// slowly round it. With no memories there's only the sky and the orb; they gather over time.
-/// Fresher concepts sit nearer the orb, older ones further out and fainter, and often mentioned
-/// ones are bigger (`BubbleSwirl.layout`). Tapping one opens where it came from
-/// (`MemoryDetailSheet`), with a button to ask Pixie.
+/// from Pixie's memory (`MemoryConceptStore`) circling it like planets in an orrery. With no
+/// memories there's only the sky and the orb; they gather over time. Tapping one opens where it
+/// came from (`MemoryDetailSheet`), with a button to ask Pixie.
 ///
-/// The motion is a small simulation (`BubbleSwirl`): every cloud is drawn toward its own ring
-/// round the orb and nudged along it, so they swirl the same way, and they push each other, the
-/// orb and the screen's edges away softly. The nudge breathes like wind, lulling and gathering.
+/// The orbits lie on one plane, tilted towards you (`Orrery.elevationKey`, from edge-on to
+/// seen from straight above) and turned on the screen (`Orrery.rollKey`); both can be set in
+/// Settings. The two freshest memories circle on the inner ring, the next three on the second,
+/// and any more are points of light in a belt of dust further out. Inner ones go round faster
+/// (Kepler's third law), and they pass behind the orb and in front of it. Far ones are smaller,
+/// softer and hazier; hairline orbits are fainter on the far side. After the design prototype
+/// "Pixie home: directions", direction 1.
 ///
-/// Motion stops with Reduce Motion and while the app isn't active. It runs at 30 frames a
-/// second: the swirl is slow, and the orb next to it already costs a share of the CPU.
+/// Motion stops with Reduce Motion and while the app isn't active. It runs at 30 frames a second.
 struct MemoryOrbit<Orb: View>: View {
     let bubbles: [MemoryConcept]
     var enabled = true
@@ -27,10 +28,13 @@ struct MemoryOrbit<Orb: View>: View {
         }
     }
 
+    @AppStorage(Orrery.elevationKey) private var elevation = Orrery.defaultElevation
+    @AppStorage(Orrery.rollKey) private var roll = Orrery.defaultRoll
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject private var images = MemoryImages.shared
-    @State private var swirl = BubbleSwirl()
+    @State private var orrery = Orrery()
     @State private var selected: MemoryConcept?
     /// Asked from the sheet: the call starts once the sheet has gone.
     @State private var asking: MemoryConcept?
@@ -39,26 +43,37 @@ struct MemoryOrbit<Orb: View>: View {
         GeometryReader { proxy in
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
-                let shown = swirl.step(BubbleSwirl.layout(bubbles, now: timeline.date), to: t, in: proxy.size, frozen: reduceMotion)
+                let ranked = Orrery.ranked(bubbles, now: timeline.date)
+                let places = orrery.step(ranked.map(\.label), to: t, frozen: reduceMotion)
+                let view = Orrery.Camera(size: proxy.size, elevation: elevation, roll: roll, t: reduceMotion ? 0 : t)
+                let scene = Orrery.Scene(view: view, concepts: ranked, places: places, t: t)
+                let style = Orrery.Style(night: colorScheme == .dark)
+                let pictures = Dictionary(ranked.compactMap { c in images.image(for: c).map { (c.id, $0) } }) { a, _ in a }
                 ZStack {
                     // The air clears round the orb.
                     RadialGradient(stops: Self.clearing, center: .center, startRadius: 0, endRadius: 210)
                         .frame(width: 420, height: 420)
                         .allowsHitTesting(false)
+                    Canvas { context, _ in scene.drawBehind(&context, style: style, pictures: pictures) }
+                        .allowsHitTesting(false)
                     orb()
-                    ForEach(Array(zip(bubbles, shown)), id: \.0.id) { bubble, body in
-                        MemoryNest(concept: bubble, image: images.image(for: bubble), diameter: body.radius * 2,
-                                   age: body.ring, arrived: reduceMotion ? .infinity : t - body.born,
-                                   time: reduceMotion ? 0 : t) { selected = bubble }
-                            .disabled(!enabled)
-                            .position(body.point)
-                            .transition(.opacity)
+                    Canvas { context, _ in scene.drawInFront(&context, style: style, pictures: pictures) }
+                        .allowsHitTesting(false)
+                    ForEach(scene.targets, id: \.concept.id) { target in
+                        Button { selected = target.concept } label: {
+                            Color.clear.frame(width: target.size, height: target.size).contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!enabled)
+                        .position(target.point)
+                        .accessibilityLabel(target.concept.label)
+                        .accessibilityHint("Shows what \(Agent.name) remembers about it")
+                        .accessibilityIdentifier("memory-bubble")
                     }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
             }
         }
-        .animation(.easeInOut(duration: 1.6), value: bubbles.map(\.id))
         .sheet(item: $selected, onDismiss: {
             if let concept = asking { asking = nil; start(concept) }
         }) { concept in
@@ -80,241 +95,324 @@ struct MemoryOrbit<Orb: View>: View {
     }
 }
 
-/// The swirl: bubbles with positions and velocities, stepped at up to 60 Hz.
-final class BubbleSwirl {
-    struct Body: Equatable {
-        var point: CGPoint
-        var velocity: CGVector = .zero
+/// Where each memory is on its orbit, kept from frame to frame so nothing jumps: when a fresher
+/// memory arrives and the others move out a ring, they glide there while carrying on round.
+final class Orrery {
+    /// Ring radii (points, at a 440-point-wide screen), and the inner ring's period in seconds.
+    static let radii = [126.0, 196.0, 240.0]
+    static let innerPeriod = 84.0
+    static let orbRadius = 51.0
+    /// Degrees: the plane leans back 32° from edge-on and turns 31° anticlockwise.
+    static let defaultElevation = 32.0
+    static let defaultRoll = -31.0
+    static let elevationKey = "orbitElevation", rollKey = "orbitRoll"
+    /// How many memories fit on the inner and second rings; the rest are lights in the belt.
+    static let ringSizes = [2, 3]
+
+    struct Place: Equatable {
+        var angle: Double
         var radius: Double
-        /// Where on the way out it likes to sit: 0 by the orb, 1 by the screen's edge.
-        var ring: Double
-        var seed: Double
-        /// When it starts to appear.
-        var born = 0.0
+        var ring: Int
+        /// When it started to appear.
+        var born: Double
     }
 
-    /// The orb's radius, and how far a bubble may reach over its rim before the push gets firm.
-    static let orbRadius = 76.0
-    static let orbOverlap = 8.0
-    static let margin = 4.0
-    /// Speed along the swirl (points per second), how quickly bubbles take it up, and how hard
-    /// they're drawn to their ring.
-    static let swirlSpeed = 16.0
-    static let swirlPull = 0.8
-    static let ringPull = 1.1
-    static let damping = 0.9
-    /// Push strength per point of overlap (points per second squared).
-    static let push = 36.0
-    static let maxSpeed = 70.0
-
-    private(set) var bodies: [String: Body] = [:]
+    private(set) var places: [String: Place] = [:]
     private var lastTime: Double?
-    private var lastSize: CGSize?
 
-    /// What a bubble needs from its concept: where it sits and how big it is.
-    struct Spec: Equatable {
-        var id: String
-        /// 0 by the orb … 1 by the screen's edge.
-        var ring: Double
-        var radius: Double
+    /// Freshest first, then the most mentioned.
+    static func ranked(_ concepts: [MemoryConcept], now: Date) -> [MemoryConcept] {
+        concepts.enumerated().sorted { a, b in
+            let (fa, fb) = (a.element.freshness(now: now), b.element.freshness(now: now))
+            if abs(fa - fb) > 1e-9 { return fa > fb }
+            if a.element.weight != b.element.weight { return a.element.weight > b.element.weight }
+            return a.offset < b.offset
+        }.map(\.element)
     }
 
-    static let minRadius = 22.0
-    static let maxRadius = 38.0
+    static func ring(rank: Int) -> Int { rank < ringSizes[0] ? 0 : rank < ringSizes[0] + ringSizes[1] ? 1 : 2 }
 
-    /// Fresher concepts sit nearer the orb; size grows with how often it came up and, less, how
-    /// fresh it is. A little per-concept variety keeps equal concepts from
-    /// looking stamped out.
-    static func layout(_ concepts: [MemoryConcept], now: Date) -> [Spec] {
-        concepts.map { concept in
-            let fresh = concept.freshness(now: now), weight = concept.weight
-            let jitter = Double(hash(concept.label) % 1000) / 1000 - 0.5 // -0.5…0.5
-            let ring = min(1, max(0, 0.08 + 0.84 * (1 - fresh) + jitter * 0.16))
-            let size = min(1, max(0, 0.6 * weight + 0.4 * fresh + jitter * 0.2))
-            return Spec(id: concept.label, ring: ring, radius: minRadius + (maxRadius - minRadius) * size)
-        }
-    }
+    static func period(_ radius: Double) -> Double { innerPeriod * pow(radius / radii[0], 1.5) }
 
-    static func hash(_ id: String) -> UInt32 {
-        id.unicodeScalars.reduce(UInt32(2166136261)) { ($0 ^ $1.value) &* 16777619 }
-    }
-
-    /// Ellipse half-axes the rings sit on: as wide as the screen allows, a little taller.
-    static func axes(_ size: CGSize) -> (Double, Double) {
-        let ax = max(orbRadius + 40, size.width / 2 - 40)
-        return (ax, min(max(size.height / 2 - 40, ax), ax * 1.6))
-    }
-
-    static func ringRadii(_ ring: Double, ax: Double, ay: Double) -> (Double, Double) {
-        let inner = orbRadius + 34
-        return (inner + (ax - inner) * ring, inner + (ay - inner) * ring)
-    }
-
-    /// The bubbles' places at time `t`, in `ids` order. New bubbles (and every bubble after a
-    /// size change) start spread round their rings, still.
-    func step(_ specs: [Spec], to t: Double, in size: CGSize, frozen: Bool = false) -> [Body] {
-        let ids = specs.map(\.id)
-        if size != lastSize { bodies = [:]; lastSize = size }
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let (ax, ay) = Self.axes(size)
-        for (index, spec) in specs.enumerated() {
-            if var body = bodies[spec.id] {
-                // A refresh may make it fresher or heavier: it drifts to its new ring.
-                body.ring = spec.ring
-                body.radius = spec.radius
-                bodies[spec.id] = body
+    /// Places for `ids` (ranked) at time `t`, in the same order.
+    func step(_ ids: [String], to t: Double, frozen: Bool = false) -> [Place] {
+        let dt = frozen ? 0 : min(max(t - (lastTime ?? t), 0), 0.1)
+        defer { lastTime = t }
+        let keep = Set(ids)
+        places = places.filter { keep.contains($0.key) }
+        let opening = places.isEmpty
+        let belt = max(0, ids.count - Self.ringSizes[0] - Self.ringSizes[1])
+        for (rank, id) in ids.enumerated() {
+            let ring = Self.ring(rank: rank), target = Self.radii[ring]
+            if var place = places[id] {
+                place.radius += (target - place.radius) * (1 - exp(-dt / 1.2))
+                place.angle += dt * 2 * .pi / Self.period(place.radius)
+                place.ring = ring
+                places[id] = place
                 continue
             }
-            let angle = Double(index) * 2.39996 // golden angle: spread evenly at any count
-            let (rx, ry) = Self.ringRadii(spec.ring, ax: ax, ay: ay)
-            bodies[spec.id] = Body(point: CGPoint(x: center.x + cos(angle) * rx, y: center.y + sin(angle) * ry),
-                                   radius: spec.radius, ring: spec.ring, seed: Double(index),
-                                   born: t + 0.2 + Double(index) * 0.09)
-        }
-        let keep = Set(ids)
-        bodies = bodies.filter { keep.contains($0.key) }
-        defer { lastTime = t }
-        if !frozen, let last = lastTime, size.width > 0 {
-            var remaining = min(max(t - last, 0), 0.1)
-            while remaining > 0 {
-                let dt = min(remaining, 1.0 / 60)
-                advance(ids: ids, dt: dt, t: t, center: center, size: size, ax: ax, ay: ay)
-                remaining -= dt
-            }
-        }
-        return ids.compactMap { bodies[$0] }
-    }
-
-    /// The wind doesn't blow evenly: it lulls, gathers, lets go in two surges and lingers, about
-    /// every 17 s (the render portfolio's house look). Multiplies the push along the swirl.
-    static func breath(_ t: Double) -> Double {
-        let keys: [(at: Double, value: Double)] = [(0, 0.6), (5, 0.6), (7.5, 1.4), (9.5, 1.0), (11, 1.3), (14, 0.9), (17, 0.6)]
-        let p = t - (t / 17).rounded(.down) * 17
-        let next = keys.firstIndex { $0.at > p } ?? keys.count - 1
-        let (a, b) = (keys[next - 1], keys[next])
-        let u = (p - a.at) / (b.at - a.at)
-        return a.value + (b.value - a.value) * u * u * (3 - 2 * u)
-    }
-
-    private func advance(ids: [String], dt: Double, t: Double, center: CGPoint, size: CGSize, ax: Double, ay: Double) {
-        let list = ids.compactMap { id in bodies[id].map { (id, $0) } }
-        var forces = [CGVector](repeating: .zero, count: list.count)
-        for (k, (_, b)) in list.enumerated() {
-            var fx = 0.0, fy = 0.0
-            let dx = b.point.x - center.x, dy = b.point.y - center.y
-            let d = max((dx * dx + dy * dy).squareRoot(), 0.01)
-            let ux = dx / d, uy = dy / d
-            // Its ring breathes a little, so the swirl never settles into a still pattern.
-            let ring = min(1, max(0, b.ring + 0.08 * sin(t * 0.21 + b.seed * 1.3)))
-            let (rx, ry) = Self.ringRadii(ring, ax: ax, ay: ay)
-            let ringRadius = 1 / ((ux / rx) * (ux / rx) + (uy / ry) * (uy / ry)).squareRoot()
-            fx += ux * (ringRadius - d) * Self.ringPull
-            fy += uy * (ringRadius - d) * Self.ringPull
-            // Along the swirl (clockwise on screen), a little slower further out.
-            let speed = Self.swirlSpeed * (0.8 + 0.4 * (1 - ring)) * Self.breath(t)
-            let along = b.velocity.dx * -uy + b.velocity.dy * ux
-            fx += -uy * (speed - along) * Self.swirlPull
-            fy += ux * (speed - along) * Self.swirlPull
-            // The orb: a soft push once a bubble reaches past its allowed overlap.
-            let orbDepth = Self.orbRadius + b.radius - Self.orbOverlap - d
-            if orbDepth > 0 { fx += ux * orbDepth * Self.push; fy += uy * orbDepth * Self.push }
-            // The screen's edges.
-            let r = b.radius + Self.margin
-            if b.point.x < r { fx += (r - b.point.x) * Self.push }
-            if b.point.x > size.width - r { fx -= (b.point.x - size.width + r) * Self.push }
-            if b.point.y < r { fy += (r - b.point.y) * Self.push }
-            if b.point.y > size.height - r { fy -= (b.point.y - size.height + r) * Self.push }
-            forces[k] = CGVector(dx: fx, dy: fy)
-        }
-        // Each other: soft, so passing bubbles brush rather than bounce.
-        for i in list.indices {
-            for j in list.indices where j > i {
-                let (a, b) = (list[i].1, list[j].1)
-                var dx = b.point.x - a.point.x, dy = b.point.y - a.point.y
-                var d = (dx * dx + dy * dy).squareRoot()
-                if d < 0.01 { (dx, dy, d) = (cos(a.seed), sin(a.seed), 1) }
-                let depth = a.radius + b.radius + 4 - d
-                guard depth > 0 else { continue }
-                let f = depth * Self.push * 0.5 / d
-                forces[i].dx -= dx * f; forces[i].dy -= dy * f
-                forces[j].dx += dx * f; forces[j].dy += dy * f
-            }
-        }
-        for (k, (id, var b)) in list.enumerated() {
-            let f = forces[k]
-            b.velocity.dx += (f.dx - b.velocity.dx * Self.damping) * dt
-            b.velocity.dy += (f.dy - b.velocity.dy * Self.damping) * dt
-            let v = (b.velocity.dx * b.velocity.dx + b.velocity.dy * b.velocity.dy).squareRoot()
-            if v > Self.maxSpeed { b.velocity.dx *= Self.maxSpeed / v; b.velocity.dy *= Self.maxSpeed / v }
-            b.point.x += b.velocity.dx * dt
-            b.point.y += b.velocity.dy * dt
-            bodies[id] = b
-        }
-    }
-}
-
-/// One memory: its picture resting in a small cloud, with a wisp drifting in front so it sits in
-/// the cloud rather than on it. The cloud gathers first and the picture rises into it; until the
-/// picture is made there's only the cloud. Older memories are fainter, sunk into the sky.
-struct MemoryNest: View {
-    let concept: MemoryConcept
-    let image: UIImage?
-    var diameter: Double = 64
-    /// 0 fresh … 1 old.
-    var age = 0.0
-    /// Seconds since it started to appear.
-    var arrived = Double.infinity
-    var time = 0.0
-    let action: () -> Void
-
-    static let clouds = 6, wisps = 3
-
-    private static func ease(_ x: Double) -> Double { let u = 1 - min(1, max(0, x)); return 1 - u * u * u }
-
-    var body: some View {
-        let seed = Int(BubbleSwirl.hash(concept.label) % 997), phase = Double(seed)
-        let cloud = Self.ease(arrived / 1.4), picture = Self.ease((arrived - 0.7) / 0.9), wisp = Self.ease((arrived - 1.1) / 0.8)
-        Button(action: action) {
-            ZStack {
-                Image("MemoryCloud\(seed % Self.clouds)")
-                    .resizable().scaledToFit()
-                    .frame(width: diameter * 3.1)
-                    .offset(y: diameter * 0.02)
-                    .scaleEffect(0.7 + 0.3 * cloud)
-                    .opacity(cloud)
-                if let image {
-                    Image(uiImage: image)
-                        .resizable().scaledToFit()
-                        .frame(width: diameter * 0.86, height: diameter * 0.86)
-                        // The pictures are lit by the afternoon sun; at night they're moonlit.
-                        .colorMultiply(MemorySky.pictureLight)
-                        .offset(y: -diameter * 0.10 + 10 * (1 - picture))
-                        .opacity(picture)
-                        .transition(.opacity)
+            let angle: Double
+            if opening {
+                // Spread out as in the prototype, which was checked for collisions.
+                let phase: Double = switch ring {
+                case 0: [0, 0.46][rank]
+                case 1: [0.08, 0.40, 0.74][rank - Self.ringSizes[0]]
+                default: Double(rank - 5) / Double(max(belt, 1)) + 0.07 * sin(Double(rank) * 2.4)
                 }
-                Image("MemoryWisp\(seed % Self.wisps)")
-                    .resizable().scaledToFit()
-                    .frame(width: diameter * 2.7)
-                    .offset(x: 2 * sin(time * 2 * .pi / 11 + phase), y: diameter * 0.27)
-                    .opacity(wisp)
+                angle = 2 * .pi * phase + [2.1, 4.0, 0.6][ring]
+            } else {
+                angle = Self.widestGap(places.values.filter { $0.ring == ring }.map(\.angle))
             }
-            .offset(y: 2 * sin(time * 2 * .pi / 7 + phase))
-            .opacity(1 - 0.4 * age)
-            .frame(width: max(44, diameter), height: max(44, diameter))
-            .contentShape(Circle())
-            .animation(.easeInOut(duration: 0.9), value: image != nil)
+            places[id] = Place(angle: angle, radius: target, ring: ring, born: t + (opening ? 0.2 + Double(rank) * 0.12 : 0))
         }
-        .buttonStyle(NestPress())
-        .accessibilityLabel(concept.label)
-        .accessibilityHint("Shows what \(Agent.name) remembers about it")
-        .accessibilityIdentifier("memory-bubble")
+        return ids.compactMap { places[$0] }
     }
 
-    private struct NestPress: ButtonStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            configuration.label
-                .scaleEffect(configuration.isPressed ? 0.94 : 1)
-                .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    /// The middle of the biggest gap between `angles`, so a newcomer doesn't land on anyone.
+    static func widestGap(_ angles: [Double]) -> Double {
+        let sorted = angles.map { a in a - 2 * .pi * (a / (2 * .pi)).rounded(.down) }.sorted()
+        guard let first = sorted.first else { return 0.6 }
+        var best = (gap: 2 * Double.pi - (sorted.last! - first), at: sorted.last! + (2 * .pi - (sorted.last! - first)) / 2)
+        for (a, b) in zip(sorted, sorted.dropFirst()) where b - a > best.gap { best = (b - a, a + (b - a) / 2) }
+        return best.at
+    }
+
+    /// How the plane is seen: a perspective camera 760 points away.
+    struct Camera {
+        var center: CGPoint
+        /// Scale for screens narrower than 440 points.
+        var scale: Double
+        var elevation: Double
+        var roll: Double
+        static let camera = 760.0
+
+        /// `elevation` and `roll` in degrees. The plane rocks ±1.4° every 47 s, except seen from
+        /// straight above or edge-on.
+        init(size: CGSize, elevation: Double, roll: Double, t: Double) {
+            center = CGPoint(x: size.width / 2, y: size.height / 2)
+            scale = min(1, max(0.8, size.width / 440))
+            let base = min(90, max(0, elevation))
+            let rock = 1.4 * sin(t * 2 * .pi / 47) * min(1, base / 10, (90 - base) / 10)
+            self.elevation = (base + rock) * .pi / 180
+            self.roll = roll * .pi / 180
+        }
+
+        /// A point on the plane at `radius` and `angle`: where it is on screen, how far behind the
+        /// orb's centre (negative is nearer), and its perspective scale.
+        func project(_ radius: Double, _ angle: Double) -> (point: CGPoint, z: Double, k: Double) {
+            let x = radius * cos(angle), depth = radius * sin(angle)
+            let y3 = -depth * sin(elevation), z3 = depth * cos(elevation), k = Self.camera / (Self.camera + z3)
+            let px = x * k * scale, py = y3 * k * scale
+            return (CGPoint(x: center.x + px * cos(roll) - py * sin(roll), y: center.y + px * sin(roll) + py * cos(roll)),
+                    z3 * scale, k)
+        }
+    }
+
+    /// Colours for the moonlit night and the afternoon.
+    struct Style {
+        var night: Bool
+        var line: Color { night ? Color(red: 196 / 255, green: 212 / 255, blue: 1) : Color(red: 54 / 255, green: 88 / 255, blue: 166 / 255) }
+        var light: Color { night ? Color(red: 214 / 255, green: 228 / 255, blue: 1) : .white }
+        var shade: Color { night ? Color(red: 7 / 255, green: 12 / 255, blue: 38 / 255) : Color(red: 52 / 255, green: 78 / 255, blue: 146 / 255) }
+        var haze: Color { night ? Color(red: 18 / 255, green: 32 / 255, blue: 72 / 255) : Color(red: 178 / 255, green: 199 / 255, blue: 228 / 255) }
+        var lineAlpha: Double { night ? 1.25 : 1.9 }
+    }
+
+    /// One frame: every memory placed, ready to draw behind and in front of the orb.
+    struct Scene {
+        struct Body {
+            var concept: MemoryConcept
+            var place: Place
+            var point: CGPoint
+            var z: Double
+            var k: Double
+            /// 0 near side … 1 far side.
+            var far: Double { min(1, max(0, z / (Orrery.radii[place.ring] * view.scale))) }
+            var size: Double
+            var appear: Double
+            var view: Camera
+        }
+
+        struct Target { var concept: MemoryConcept; var point: CGPoint; var size: Double }
+
+        let view: Camera
+        let bodies: [Body]
+        let t: Double
+
+        init(view: Camera, concepts: [MemoryConcept], places: [Place], t: Double) {
+            self.view = view
+            self.t = t
+            bodies = zip(concepts, places).map { concept, place in
+                let p = view.project(place.radius, place.angle)
+                let size = (40 + 22 * concept.weight) * p.k * (place.ring == 1 ? 0.92 : 1) * view.scale
+                let u = min(1, max(0, (t - place.born) / 1.2))
+                return Body(concept: concept, place: place, point: p.point, z: p.z, k: p.k, size: size,
+                            appear: 1 - pow(1 - u, 3), view: view)
+            }.sorted { $0.z > $1.z }
+        }
+
+        /// Where to tap: pictures not hidden behind the orb, and the belt's lights.
+        var targets: [Target] {
+            bodies.compactMap { b in
+                if b.appear < 0.5 { return nil }
+                let hidden = b.z > 0 && hypot(b.point.x - view.center.x, b.point.y - view.center.y) < Orrery.orbRadius
+                return hidden ? nil : Target(concept: b.concept, point: b.point, size: max(44, b.place.ring == 2 ? 30 : b.size))
+            }
+        }
+
+        private var belt: Bool { bodies.contains { $0.place.ring == 2 } }
+
+        func drawBehind(_ c: inout GraphicsContext, style: Style, pictures: [String: UIImage]) {
+            drawPlane(&c, style: style)
+            for body in bodies where body.z >= 0 { draw(body, in: &c, style: style, pictures: pictures) }
+        }
+
+        func drawInFront(_ c: inout GraphicsContext, style: Style, pictures: [String: UIImage]) {
+            for body in bodies where body.z < 0 {
+                var layer = c
+                // Nearer than the orb's centre but not yet past its front surface: show only the
+                // part beyond the limb, so it comes out from behind the edge rather than popping.
+                if body.z > -Orrery.orbRadius {
+                    let rc = (Orrery.orbRadius * Orrery.orbRadius - body.z * body.z).squareRoot()
+                    var clip = Path(CGRect(x: -2000, y: -2000, width: 4000, height: 4000))
+                    clip.addEllipse(in: CGRect(x: view.center.x - rc, y: view.center.y - rc, width: rc * 2, height: rc * 2))
+                    layer.clip(to: clip, style: FillStyle(eoFill: true))
+                }
+                draw(body, in: &layer, style: style, pictures: pictures)
+            }
+        }
+
+        /// The light the plane catches round the orb, the hairline orbits, and the belt's dust.
+        private func drawPlane(_ c: inout GraphicsContext, style: Style) {
+            var plane = c
+            plane.translateBy(x: view.center.x, y: view.center.y)
+            plane.rotate(by: .radians(view.roll))
+            plane.scaleBy(x: 1, y: max(0.02, sin(view.elevation)))
+            let reach = 250 * view.scale, a = style.night ? 0.075 : 0.20
+            let glow = style.night ? Color(red: 130 / 255, green: 160 / 255, blue: 1) : .white
+            plane.fill(Path(ellipseIn: CGRect(x: -reach, y: -reach, width: reach * 2, height: reach * 2)),
+                       with: .radialGradient(Gradient(stops: [.init(color: glow.opacity(a), location: 0),
+                                                              .init(color: glow.opacity(a * 0.38), location: 0.45),
+                                                              .init(color: glow.opacity(0), location: 1)]),
+                                             center: .zero, startRadius: Orrery.orbRadius * 0.8, endRadius: reach))
+            // Each orbit in one stroke, fading from its near side to its far side.
+            let far = view.project(1, .pi / 2).point, near = view.project(1, -.pi / 2).point
+            for ring in 0..<(belt ? 3 : 2) {
+                let r = Orrery.radii[ring], n = 96
+                var path = Path()
+                for j in 0...n {
+                    let p = view.project(r, Double(j) / Double(n) * 2 * .pi).point
+                    if j == 0 { path.move(to: p) } else { path.addLine(to: p) }
+                }
+                path.closeSubpath()
+                let a = style.lineAlpha * (style.night ? 1.15 : 1) * (ring == 2 ? 0.7 : 1)
+                let toFar = CGPoint(x: view.center.x + (far.x - view.center.x) * r, y: view.center.y + (far.y - view.center.y) * r)
+                let toNear = CGPoint(x: view.center.x + (near.x - view.center.x) * r, y: view.center.y + (near.y - view.center.y) * r)
+                c.stroke(path, with: .linearGradient(Gradient(colors: [style.line.opacity(0.17 * a), style.line.opacity(0.055 * a)]),
+                                                     startPoint: toNear, endPoint: toFar), lineWidth: 0.75)
+            }
+            guard belt else { return }
+            var dust = [Path](repeating: Path(), count: 4)
+            for j in 0..<110 {
+                let jd = Double(j)
+                let r = Orrery.radii[2] + (Self.hash(jd) + Self.hash(jd + 500) - 1) * 17
+                let angle = 2 * .pi * (Self.hash(jd * 1.7 + 3) + t / Orrery.period(r))
+                let p = view.project(r, angle)
+                let alpha = (0.10 + 0.34 * Self.hash(jd + 90)) * (1 + (0.55 - 1) * (sin(angle) + 1) / 2)
+                let radius = (0.45 + 0.75 * Self.hash(jd + 7)) * p.k
+                dust[min(3, Int(alpha / 0.11))].addEllipse(in: CGRect(x: p.point.x - radius, y: p.point.y - radius, width: radius * 2, height: radius * 2))
+            }
+            for (level, path) in dust.enumerated() {
+                let alpha = 0.055 + 0.11 * Double(level)
+                c.fill(path, with: .color(style.night ? Color(red: 200 / 255, green: 214 / 255, blue: 1).opacity(alpha) : .white.opacity(min(1, alpha * 1.9))))
+            }
+        }
+
+        static func hash(_ n: Double) -> Double { let s = sin(n * 127.1 + 311.7) * 43758.5453; return s - s.rounded(.down) }
+
+        private func draw(_ body: Body, in c: inout GraphicsContext, style: Style, pictures: [String: UIImage]) {
+            c.opacity = body.appear
+            if body.place.ring == 2 {
+                glint(at: body.point, radius: (1.5 + 1.3 * body.concept.weight) * body.k, alpha: 0.95 + (0.62 - 0.95) * body.far, in: &c, style: style)
+                return
+            }
+            // A trail: the stretch of orbit it has just travelled, fading in towards it.
+            let n = 16, length = 0.95
+            var trail = Path()
+            for j in 0...n {
+                let p = view.project(body.place.radius, body.place.angle - length * (1 - Double(j) / Double(n))).point
+                if j == 0 { trail.move(to: p) } else { trail.addLine(to: p) }
+            }
+            let tail = view.project(body.place.radius, body.place.angle - length).point
+            let a = (style.night ? 0.72 : 1) * 0.5 * style.lineAlpha
+            c.stroke(trail, with: .linearGradient(Gradient(stops: [.init(color: style.line.opacity(0), location: 0),
+                                                                   .init(color: style.line.opacity(0.33 * a), location: 0.5),
+                                                                   .init(color: style.line.opacity(a), location: 1)]),
+                                                  startPoint: tail, endPoint: body.point), lineWidth: 1)
+            guard let image = pictures[body.concept.id] else { return }
+            picture(image, at: body.point, size: body.size, far: body.far,
+                    lit: 0.62 + 0.38 * min(1, max(0, 0.5 + body.z / 120)), in: &c, style: style)
+        }
+
+        /// A porcelain picture lit by the orb: bright on the side facing it, shaded away from it,
+        /// softer and hazier the further back it is, over a soft shadow (or caught light at night).
+        private func picture(_ image: UIImage, at p: CGPoint, size: Double, far: Double, lit: Double,
+                             in c: inout GraphicsContext, style: Style) {
+            var lx = view.center.x - p.x, ly = view.center.y - p.y
+            let l = max(hypot(lx, ly), 1); lx /= l; ly /= l
+            let gr = size * 0.62
+            let g = CGPoint(x: p.x - (style.night ? 0 : lx * size * 0.1), y: p.y - (style.night ? 0 : ly * size * 0.1 - size * 0.1))
+            let ground = style.night ? Color(red: 120 / 255, green: 150 / 255, blue: 1) : Color(red: 48 / 255, green: 78 / 255, blue: 150 / 255)
+            let stops: [Gradient.Stop] = style.night
+                ? [.init(color: ground.opacity(0.09 * (0.5 + 0.5 * lit)), location: 0), .init(color: ground.opacity(0), location: 1)]
+                : [.init(color: ground.opacity(0.17), location: 0), .init(color: ground.opacity(0.07), location: 0.55), .init(color: ground.opacity(0), location: 1)]
+            c.fill(Path(ellipseIn: CGRect(x: g.x - gr, y: g.y - gr, width: gr * 2, height: gr * 2)),
+                   with: .radialGradient(Gradient(stops: stops), center: g, startRadius: 0, endRadius: gr))
+            let rect = CGRect(x: p.x - size / 2, y: p.y - size / 2, width: size, height: size)
+            let shadeA = (style.night ? 0.5 : 0.2) + (1 - lit) * (style.night ? 0.3 : 0.16), lightA = (style.night ? 0.16 : 0.10) + (1 - lit) * 0.3
+            let gradient = Gradient(stops: [
+                .init(color: style.light.opacity(lightA), location: 0),
+                .init(color: style.light.opacity(0), location: 0.34 + (0.16 - 0.34) * (1 - lit)),
+                .init(color: style.shade.opacity(0), location: 0.46 + (0.22 - 0.46) * (1 - lit)),
+                .init(color: style.shade.opacity(shadeA), location: 1),
+            ])
+            let r = size / 2
+            c.drawLayer { layer in
+                if far > 0.05 { layer.addFilter(.blur(radius: far * size * 0.035)) }
+                layer.draw(Image(uiImage: image), in: rect)
+                layer.blendMode = .sourceAtop
+                layer.fill(Path(rect), with: .linearGradient(gradient, startPoint: CGPoint(x: p.x + lx * r, y: p.y + ly * r),
+                                                             endPoint: CGPoint(x: p.x - lx * r, y: p.y - ly * r)))
+                let haze = (style.night ? 0.2 : 0.26) * far
+                if haze > 0.01 { layer.fill(Path(rect), with: .color(style.haze.opacity(haze))) }
+            }
+        }
+
+        /// A point of light at night; a small porcelain bead by day.
+        private func glint(at p: CGPoint, radius: Double, alpha: Double, in c: inout GraphicsContext, style: Style) {
+            if style.night {
+                let R = radius * 5.5
+                var light = c
+                light.blendMode = .plusLighter
+                light.fill(Path(ellipseIn: CGRect(x: p.x - R, y: p.y - R, width: R * 2, height: R * 2)), with: .radialGradient(Gradient(stops: [
+                    .init(color: Color(red: 226 / 255, green: 236 / 255, blue: 1).opacity(0.95 * alpha), location: 0),
+                    .init(color: Color(red: 170 / 255, green: 196 / 255, blue: 1).opacity(0.34 * alpha), location: 0.16),
+                    .init(color: Color(red: 120 / 255, green: 150 / 255, blue: 1).opacity(0.07 * alpha), location: 0.5),
+                    .init(color: Color(red: 120 / 255, green: 150 / 255, blue: 1).opacity(0), location: 1),
+                ]), center: p, startRadius: 0, endRadius: R))
+            } else {
+                let r = radius * 1.45, R = r * 3.4, s = CGPoint(x: p.x, y: p.y + r * 0.9)
+                let shadow = Color(red: 44 / 255, green: 74 / 255, blue: 150 / 255)
+                c.fill(Path(ellipseIn: CGRect(x: s.x - R, y: s.y - R, width: R * 2, height: R * 2)), with: .radialGradient(Gradient(stops: [
+                    .init(color: shadow.opacity(0.26 * alpha), location: 0), .init(color: shadow.opacity(0), location: 1),
+                ]), center: s, startRadius: r * 0.5, endRadius: R))
+                let b = r * 1.25
+                c.fill(Path(ellipseIn: CGRect(x: p.x - b, y: p.y - b, width: b * 2, height: b * 2)), with: .radialGradient(Gradient(stops: [
+                    .init(color: .white.opacity(alpha), location: 0),
+                    .init(color: Color(red: 244 / 255, green: 240 / 255, blue: 236 / 255).opacity(alpha), location: 0.7),
+                    .init(color: Color(red: 206 / 255, green: 196 / 255, blue: 204 / 255).opacity(alpha), location: 1),
+                ]), center: CGPoint(x: p.x - r * 0.35, y: p.y - r * 0.4), startRadius: 0, endRadius: b))
+            }
         }
     }
 }
@@ -336,10 +434,13 @@ struct MemoryDetailSheet: View {
             List {
                 Section {
                     VStack(spacing: 4) {
-                        MemoryNest(concept: concept, image: image, diameter: 72) {}
-                            .padding(.vertical, 8)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
+                        if let image {
+                            Image(uiImage: image)
+                                .resizable().scaledToFit()
+                                .frame(width: 72, height: 72)
+                                .padding(.vertical, 8)
+                                .accessibilityHidden(true)
+                        }
                         Text(concept.label).font(.title2.bold()).multilineTextAlignment(.center)
                         if let newest = concept.newest {
                             Text("Last came up \(newest.formatted(.relative(presentation: .named)))")
@@ -381,12 +482,13 @@ struct MemoryDetailSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
+                // Quiet: the sheet is for reading, the call is an aside.
                 Button(action: ask) {
-                    Label("Ask \(Agent.name) about this", systemImage: "waveform")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
+                    Text("Ask \(Agent.name)").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .quietAction()
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
                 .padding()
                 .accessibilityHint(concept.prompt)
                 .accessibilityIdentifier("memory-detail-ask")
@@ -404,5 +506,12 @@ struct MemoryDetailSheet: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .padding(.vertical, 2)
+    }
+}
+
+private extension View {
+    /// Glass where iOS has it, so the notes scrolling under it stay legible; a tinted button before.
+    @ViewBuilder func quietAction() -> some View {
+        if #available(iOS 26.0, *) { buttonStyle(.glass) } else { buttonStyle(.bordered) }
     }
 }

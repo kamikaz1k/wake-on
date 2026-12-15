@@ -67,21 +67,20 @@ final class MemoryConceptsTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(MemoryConcept.self, from: Data(saved.utf8)).sources)
     }
 
-    /// Fresh, often mentioned concepts sit near the orb and are big; stale, one-off ones sit
-    /// out by the edge and are small.
-    func testFresherAndHeavierBubblesAreNearerAndBigger() {
+    /// The freshest memories circle nearest the orb, and inner rings go round faster.
+    func testFresherMemoriesCircleNearerAndFaster() {
         let now = Date()
         func concept(_ label: String, daysAgo: Double, mentions: Int) -> MemoryConcept {
             MemoryConcept(label: label, symbol: "star", prompt: "p", sources: (0..<mentions).map {
                 .init(kind: .memory, text: "\($0)", date: now.addingTimeInterval(-(daysAgo + Double($0)) * 86_400))
             })
         }
-        let specs = BubbleSwirl.layout([concept("Fresh", daysAgo: 0, mentions: 6), concept("Stale", daysAgo: 30, mentions: 1)], now: now)
-        XCTAssertLessThan(specs[0].ring, 0.25)
-        XCTAssertGreaterThan(specs[1].ring, 0.75)
-        XCTAssertGreaterThan(specs[0].radius, 35)
-        XCTAssertLessThan(specs[1].radius, 26)
-        XCTAssertTrue(specs.allSatisfy { (BubbleSwirl.minRadius...BubbleSwirl.maxRadius).contains($0.radius) })
+        let ranked = Orrery.ranked([concept("Stale", daysAgo: 30, mentions: 1), concept("Heavy", daysAgo: 2, mentions: 6),
+                                    concept("Fresh", daysAgo: 0, mentions: 1), concept("Light", daysAgo: 2, mentions: 1)], now: now)
+        XCTAssertEqual(ranked.map(\.label), ["Fresh", "Heavy", "Light", "Stale"])
+        XCTAssertEqual((0..<8).map(Orrery.ring), [0, 0, 1, 1, 1, 2, 2, 2])
+        XCTAssertLessThan(Orrery.period(Orrery.radii[0]), Orrery.period(Orrery.radii[1]))
+        XCTAssertEqual(Orrery.period(Orrery.radii[0]), Orrery.innerPeriod)
     }
 
     /// A call only when something changed, and not more than every 20 minutes once there are
@@ -126,56 +125,49 @@ final class MemoryConceptsTests: XCTestCase {
         XCTAssertTrue(source.contains("const CONCEPT_INSTRUCTIONS = \"\(escaped)\";"))
     }
 
-    /// The swirl: bubbles keep moving round the orb, leave it exposed (only brushing its rim),
-    /// stay on screen and mostly apart, and never jump (they did at the edges, 2026-12-12).
-    func testSwirlKeepsTheOrbClearAndMovesSmoothly() {
-        let size = CGSize(width: 393, height: 560)
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let swirl = BubbleSwirl()
-        let specs = (0..<12).map { BubbleSwirl.Spec(id: "Concept \($0)", ring: Double($0 % 4) / 3, radius: 22 + Double($0 % 5) * 4) }
-        var previous: [BubbleSwirl.Body]?
-        var maxStep = 0.0, deepOverlaps = 0, samples = 0, travelled = 0.0, closestToOrb = Double.infinity
-        for frame in 0...(30 * 120) {
-            let t = Double(frame) / 30
-            let bodies = swirl.step(specs, to: t, in: size)
-            XCTAssertEqual(bodies.count, 12)
-            if let previous {
-                for (a, b) in zip(previous, bodies) {
-                    let step = hypot(a.point.x - b.point.x, a.point.y - b.point.y)
-                    maxStep = max(maxStep, step)
-                    travelled += step
-                }
+    /// Memories keep circling smoothly, never jump (not even when a fresher one arrives and
+    /// the others move out a ring), and the orb stays exposed: only the inner ring passes
+    /// behind or in front of it, briefly.
+    func testOrbitsMoveSmoothlyAndLeaveTheOrbExposed() {
+        let orrery = Orrery(), camera = Orrery.Camera(size: CGSize(width: 393, height: 600), elevation: 32, roll: -31, t: 0)
+        var ids = (0..<6).map { "Memory \($0)" }
+        var previous: [String: CGPoint] = [:]
+        var maxStep = 0.0, covered = 0, frames = 0
+        for frame in 0...(30 * 180) {
+            let t = 1000 + Double(frame) / 30
+            if frame == 30 * 60 { ids.insert("Newest", at: 0) } // everyone moves out a place
+            let places = orrery.step(ids, to: t)
+            XCTAssertEqual(places.count, ids.count)
+            for (id, place) in zip(ids, places) {
+                let p = camera.project(place.radius, place.angle).point
+                if let last = previous[id] { maxStep = max(maxStep, hypot(p.x - last.x, p.y - last.y)) }
+                previous[id] = p
+                if hypot(p.x - camera.center.x, p.y - camera.center.y) < Orrery.orbRadius { covered += 1 }
             }
-            if t > 3 {
-                for b in bodies {
-                    XCTAssertTrue(b.point.x >= b.radius - 2 && b.point.x <= size.width - b.radius + 2, "on screen at t=\(t)")
-                    XCTAssertTrue(b.point.y >= b.radius - 2 && b.point.y <= size.height - b.radius + 2, "on screen at t=\(t)")
-                    closestToOrb = min(closestToOrb, hypot(b.point.x - center.x, b.point.y - center.y) - b.radius)
-                }
-                if frame % 15 == 0 {
-                    samples += 1
-                    for i in bodies.indices { for j in bodies.indices where j > i {
-                        let d = hypot(bodies[i].point.x - bodies[j].point.x, bodies[i].point.y - bodies[j].point.y)
-                        if d < 0.6 * (bodies[i].radius + bodies[j].radius) { deepOverlaps += 1 }
-                    } }
-                }
-            }
-            previous = bodies
+            frames += 1
         }
-        XCTAssertLessThan(maxStep, 4, "a bubble jumped \(maxStep) pt in one frame")
-        // The orb (76 pt radius) stays exposed: bubbles reach at most a little over its rim.
-        XCTAssertGreaterThan(closestToOrb, BubbleSwirl.orbRadius - 20, "a bubble covered the orb")
-        XCTAssertLessThanOrEqual(deepOverlaps, samples / 10, "bubbles sat on top of each other")
-        // It keeps swirling: on average a bubble moves several points a second.
-        XCTAssertGreaterThan(travelled / 12 / 120, 5)
+        XCTAssertLessThan(maxStep, 3, "a memory jumped \(maxStep) pt in one frame")
+        XCTAssertLessThan(Double(covered) / Double(frames), 0.15, "memories sat over the orb too often")
+        // The newcomer lands in the widest gap of the inner ring, not on anyone.
+        let inner = orrery.step(ids, to: 1000 + 180.1).prefix(2).map(\.angle)
+        let gap = abs(remainder(inner[0] - inner[1], 2 * .pi))
+        XCTAssertGreaterThan(gap, 1)
     }
 
-    /// The wind lulls, gathers and lets go, smoothly and for ever, and still carries the swirl.
-    func testBreathLullsAndSurgesWithoutSteps() {
-        let values = stride(from: 800_000_000.0, to: 800_000_034, by: 1.0 / 30).map(BubbleSwirl.breath)
-        XCTAssertEqual(values.min()!, 0.6, accuracy: 0.01)
-        XCTAssertEqual(values.max()!, 1.4, accuracy: 0.01)
-        XCTAssertLessThan(zip(values, values.dropFirst()).map { abs($1 - $0) }.max()!, 0.03)
+    /// Seen from straight above the orbits are circles and the plane doesn't rock; edge-on
+    /// they're a line. Turned 0° the plane is level.
+    func testTiltFromEdgeOnToFlat() {
+        let size = CGSize(width: 440, height: 800)
+        let above = Orrery.Camera(size: size, elevation: 90, roll: -31, t: 11.75)
+        let distances = stride(from: 0.0, to: 6.28, by: 0.3).map { a -> Double in
+            let p = above.project(126, a).point
+            return hypot(p.x - above.center.x, p.y - above.center.y)
+        }
+        XCTAssertEqual(distances.min()!, 126, accuracy: 0.01)
+        XCTAssertEqual(distances.max()!, 126, accuracy: 0.01)
+        let level = Orrery.Camera(size: size, elevation: 0, roll: 0, t: 11.75)
+        for a in stride(from: 0.0, to: 6.28, by: 0.3) { XCTAssertEqual(level.project(196, a).point.y, level.center.y, accuracy: 0.01) }
+        XCTAssertEqual(Orrery.Camera(size: size, elevation: 32, roll: 0, t: 11.75).elevation * 180 / .pi, 33.4, accuracy: 0.01)
     }
 
     /// Clouds on the horizon leave on the right and come back on the left only out of sight,
@@ -196,18 +188,15 @@ final class MemoryConceptsTests: XCTestCase {
         }
     }
 
-    /// A memory that turns up later starts to appear then, not when the screen opened, and every
-    /// cloud picture it may use is in the app.
+    /// A memory that turns up later starts to appear then, not when the screen opened, and the
+    /// sky's cloud pictures are in the app.
     @MainActor
     func testMemoriesArriveWhenTheyTurnUp() {
-        let swirl = BubbleSwirl(), size = CGSize(width: 393, height: 560)
-        let first = BubbleSwirl.Spec(id: "a", ring: 0.2, radius: 30), later = BubbleSwirl.Spec(id: "b", ring: 0.6, radius: 30)
-        _ = swirl.step([first], to: 1000, in: size)
-        let bodies = swirl.step([first, later], to: 1300, in: size)
-        XCTAssertLessThan(bodies[0].born, 1001)
-        XCTAssertGreaterThan(bodies[1].born, 1300)
-        for i in 0..<MemoryNest.clouds { XCTAssertNotNil(UIImage(named: "MemoryCloud\(i)")) }
-        for i in 0..<MemoryNest.wisps { XCTAssertNotNil(UIImage(named: "MemoryWisp\(i)")) }
+        let orrery = Orrery()
+        _ = orrery.step(["a"], to: 1000)
+        let places = orrery.step(["b", "a"], to: 1300)
+        XCTAssertLessThan(places[1].born, 1001)
+        XCTAssertGreaterThanOrEqual(places[0].born, 1300)
         for bank in MemorySky.banks { XCTAssertNotNil(UIImage(named: "MemoryBank\(bank.image)")) }
     }
 
