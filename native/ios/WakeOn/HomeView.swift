@@ -20,6 +20,10 @@ struct HomeView: View {
     /// invite link (screenshot launch argument: -key-setup).
     @State private var openKeySetup = ProcessInfo.processInfo.arguments.contains("-key-setup")
     @State private var showSettings = ProcessInfo.processInfo.arguments.contains("-settings")
+    /// Tilt and turn sliders over the live orrery (screenshot launch argument: -orbit-tuner).
+    @State private var showOrbitTuner = ProcessInfo.processInfo.arguments.contains("-orbit-tuner")
+    /// Settings asked for the orbit sliders; they open once its sheet has gone.
+    @State private var orbitTunerAfterSettings = false
     /// Screenshot launch argument: open straight to My Apps.
     @State private var openApps = ProcessInfo.processInfo.arguments.contains("-mini-apps")
     /// The idle orb (the start button) and the call screen's orb are one view to SwiftUI, so
@@ -67,7 +71,12 @@ struct HomeView: View {
             .navigationDestination(isPresented: $openKeySetup) {
                 APIKeyView(voice: voice, prefill: invite.code, onValid: { invite.code = nil; openKeySetup = false })
             }
-            .sheet(isPresented: $showSettings) { SettingsView(wake: wake) }
+            .sheet(isPresented: $showSettings, onDismiss: {
+                if orbitTunerAfterSettings { orbitTunerAfterSettings = false; showOrbitTuner = true }
+            }) {
+                SettingsView(wake: wake, adjustOrbits: { orbitTunerAfterSettings = true })
+            }
+            .sheet(isPresented: $showOrbitTuner) { OrbitTuner() }
             .onChange(of: voice.phase) { old, new in
                 if old == .idle, new != .idle {
                     openLogs = false
@@ -75,6 +84,7 @@ struct HomeView: View {
                     openSignIns = false
                     openKeySetup = false
                     showSettings = false
+                    showOrbitTuner = false
                 }
             }
             .onChange(of: invite.code) { _, code in if code != nil { openKeySetup = true } }
@@ -236,6 +246,8 @@ struct SettingsView: View {
     @AppStorage(Onboarding.doneKey) private var onboardingDone = true
     @AppStorage(Orrery.elevationKey) private var orbitElevation = Orrery.defaultElevation
     @AppStorage(Orrery.rollKey) private var orbitRoll = Orrery.defaultRoll
+    /// Closes Settings and opens the orbit sliders over the home screen.
+    var adjustOrbits: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var showDeveloper = false
     @State private var copiedBuild = false
@@ -275,26 +287,16 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    VStack(alignment: .leading, spacing: 2) {
-                        LabeledContent("Orbit tilt", value: "\(Int(orbitElevation.rounded()))°")
-                        Slider(value: $orbitElevation, in: 0...90, step: 1)
-                            .accessibilityLabel("Orbit tilt")
-                            .accessibilityIdentifier("settings-orbit-tilt")
+                    Button {
+                        dismiss()
+                        adjustOrbits()
+                    } label: {
+                        LabeledContent("Orbits", value: "Tilt \(Int(orbitElevation.rounded()))°, turn \(Int(orbitRoll.rounded()))°")
                     }
-                    VStack(alignment: .leading, spacing: 2) {
-                        LabeledContent("Orbit turn", value: "\(Int(orbitRoll.rounded()))°")
-                        Slider(value: $orbitRoll, in: -45...45, step: 1)
-                            .accessibilityLabel("Orbit turn")
-                            .accessibilityIdentifier("settings-orbit-turn")
-                    }
-                    if orbitElevation != Orrery.defaultElevation || orbitRoll != Orrery.defaultRoll {
-                        Button("Reset orbits") {
-                            orbitElevation = Orrery.defaultElevation
-                            orbitRoll = Orrery.defaultRoll
-                        }
-                    }
+                    .tint(.primary)
+                    .accessibilityIdentifier("settings-orbits")
                 } header: { Text("Home screen") } footer: {
-                    Text("Memories circle the orb. Tilt 90° shows their orbits from straight above, as circles, and 0° edge-on. Turn 0° keeps them level.")
+                    Text("Memories circle the orb. Adjust their tilt and turn on the home screen and watch them move. Tilt 90° shows the orbits from straight above, 0° edge-on.")
                 }
 
                 Section {

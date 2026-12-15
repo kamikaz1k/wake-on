@@ -515,3 +515,58 @@ private extension View {
         if #available(iOS 26.0, *) { buttonStyle(.glass) } else { buttonStyle(.bordered) }
     }
 }
+
+/// Tilt and turn for the orbits, in a short sheet over the home screen so the orrery moves as
+/// the sliders do. Opened from Settings › Home screen.
+struct OrbitTuner: View {
+    @AppStorage(Orrery.elevationKey) private var elevation = Orrery.defaultElevation
+    @AppStorage(Orrery.rollKey) private var roll = Orrery.defaultRoll
+    @Environment(\.dismiss) private var dismiss
+
+    private var isDefault: Bool { elevation == Orrery.defaultElevation && roll == Orrery.defaultRoll }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                OrbitSlider(title: "Tilt", value: $elevation, range: 0...90, id: "orbit-tuner-tilt")
+                OrbitSlider(title: "Turn", value: $roll, range: -45...45, id: "orbit-tuner-turn")
+            }
+            .navigationTitle("Orbits")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Reset") {
+                        withAnimation(.easeInOut(duration: 0.6)) {
+                            elevation = Orrery.defaultElevation
+                            roll = Orrery.defaultRoll
+                        }
+                    }
+                    .disabled(isDefault)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("orbit-tuner-done")
+                }
+            }
+        }
+        .presentationDetents([.height(250)])
+        .presentationBackgroundInteraction(.enabled(upThrough: .height(250)))
+        .presentationDragIndicator(.visible)
+    }
+}
+
+/// One labelled slider, in degrees.
+struct OrbitSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    let id: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            LabeledContent(title, value: "\(Int(value.rounded()))°")
+            Slider(value: $value, in: range, step: 1)
+                .accessibilityLabel("Orbit \(title.lowercased())")
+                .accessibilityIdentifier(id)
+        }
+    }
+}
