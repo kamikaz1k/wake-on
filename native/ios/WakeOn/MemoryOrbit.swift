@@ -30,6 +30,7 @@ struct MemoryOrbit<Orb: View>: View {
 
     @AppStorage(Orrery.elevationKey) private var elevation = Orrery.defaultElevation
     @AppStorage(Orrery.rollKey) private var roll = Orrery.defaultRoll
+    @AppStorage(Orrery.cloudsKey) private var clouds = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
@@ -47,7 +48,7 @@ struct MemoryOrbit<Orb: View>: View {
                 let places = orrery.step(ranked.map(\.label), to: t, frozen: reduceMotion)
                 let view = Orrery.Camera(size: proxy.size, elevation: elevation, roll: roll, t: reduceMotion ? 0 : t)
                 let scene = Orrery.Scene(view: view, concepts: ranked, places: places, t: t)
-                let style = Orrery.Style(night: colorScheme == .dark)
+                let style = Orrery.Style(night: colorScheme == .dark, clouds: clouds)
                 let pictures = Dictionary(ranked.compactMap { c in images.image(for: c).map { (c.id, $0) } }) { a, _ in a }
                 ZStack {
                     // The air clears round the orb.
@@ -106,6 +107,9 @@ final class Orrery {
     static let defaultElevation = 32.0
     static let defaultRoll = -31.0
     static let elevationKey = "orbitElevation", rollKey = "orbitRoll"
+    /// Each memory rides in a small cloud, with a wisp in front (off by default).
+    static let cloudsKey = "orbitClouds"
+    static let cloudArt = 6, wispArt = 3
     /// How many memories fit on the inner and second rings; the rest are lights in the belt.
     static let ringSizes = [2, 3]
 
@@ -211,6 +215,7 @@ final class Orrery {
     /// Colours for the moonlit night and the afternoon.
     struct Style {
         var night: Bool
+        var clouds = false
         var line: Color { night ? Color(red: 196 / 255, green: 212 / 255, blue: 1) : Color(red: 54 / 255, green: 88 / 255, blue: 166 / 255) }
         var light: Color { night ? Color(red: 214 / 255, green: 228 / 255, blue: 1) : .white }
         var shade: Color { night ? Color(red: 7 / 255, green: 12 / 255, blue: 38 / 255) : Color(red: 52 / 255, green: 78 / 255, blue: 146 / 255) }
@@ -349,9 +354,26 @@ final class Orrery {
                                                                    .init(color: style.line.opacity(0.33 * a), location: 0.5),
                                                                    .init(color: style.line.opacity(a), location: 1)]),
                                                   startPoint: tail, endPoint: body.point), lineWidth: 1)
-            guard let image = pictures[body.concept.id] else { return }
-            picture(image, at: body.point, size: body.size, far: body.far,
-                    lit: 0.62 + 0.38 * min(1, max(0, 0.5 + body.z / 120)), in: &c, style: style)
+            let seed = Int(Self.hash(Double(body.concept.label.unicodeScalars.reduce(0) { ($0 * 31 + Int($1.value)) % 9973 })) * 997)
+            if style.clouds { cloud(Image("MemoryCloud\(seed % Orrery.cloudArt)"), body, seed: seed, width: 2.5, aspect: 255 / 450, dy: 0.04, in: &c, style: style) }
+            if let image = pictures[body.concept.id] {
+                picture(image, at: style.clouds ? CGPoint(x: body.point.x, y: body.point.y - body.size * 0.12) : body.point,
+                        size: body.size * (style.clouds ? 0.9 : 1), far: body.far,
+                        lit: 0.62 + 0.38 * min(1, max(0, 0.5 + body.z / 120)), in: &c, style: style)
+            }
+            if style.clouds { cloud(Image("MemoryWisp\(seed % Orrery.wispArt)"), body, seed: seed, width: 2.1, aspect: 130 / 390, dy: 0.3, drift: 2, in: &c, style: style) }
+        }
+
+        /// The memory's cloud (behind the picture) or wisp (in front), hazier the further back it is.
+        private func cloud(_ art: Image, _ body: Body, seed: Int, width: Double, aspect: Double, dy: Double, drift: Double = 0,
+                           in c: inout GraphicsContext, style: Style) {
+            let w = body.size * width, h = w * aspect, phase = Double(seed)
+            let p = CGPoint(x: body.point.x + drift * sin(t * 2 * .pi / 11 + phase), y: body.point.y + body.size * dy)
+            c.drawLayer { layer in
+                if body.far > 0.05 { layer.addFilter(.blur(radius: body.far * body.size * 0.03)) }
+                layer.opacity = (style.night ? 0.8 : 0.95) * (1 - 0.35 * body.far)
+                layer.draw(art, in: CGRect(x: p.x - w / 2, y: p.y - h / 2, width: w, height: h))
+            }
         }
 
         /// A porcelain picture lit by the orb: bright on the side facing it, shaded away from it,
@@ -521,6 +543,7 @@ private extension View {
 struct OrbitTuner: View {
     @AppStorage(Orrery.elevationKey) private var elevation = Orrery.defaultElevation
     @AppStorage(Orrery.rollKey) private var roll = Orrery.defaultRoll
+    @AppStorage(Orrery.cloudsKey) private var clouds = false
     @Environment(\.dismiss) private var dismiss
 
     private var isDefault: Bool { elevation == Orrery.defaultElevation && roll == Orrery.defaultRoll }
@@ -530,6 +553,7 @@ struct OrbitTuner: View {
             Form {
                 OrbitSlider(title: "Tilt", value: $elevation, range: 0...90, id: "orbit-tuner-tilt")
                 OrbitSlider(title: "Turn", value: $roll, range: -45...45, id: "orbit-tuner-turn")
+                Toggle("Clouds", isOn: $clouds).accessibilityIdentifier("orbit-tuner-clouds")
             }
             .navigationTitle("Orbits")
             .navigationBarTitleDisplayMode(.inline)
@@ -548,8 +572,8 @@ struct OrbitTuner: View {
                 }
             }
         }
-        .presentationDetents([.height(250)])
-        .presentationBackgroundInteraction(.enabled(upThrough: .height(250)))
+        .presentationDetents([.height(300)])
+        .presentationBackgroundInteraction(.enabled(upThrough: .height(300)))
         .presentationDragIndicator(.visible)
     }
 }
