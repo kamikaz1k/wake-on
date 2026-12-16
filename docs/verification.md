@@ -13,6 +13,7 @@ When a check is redone, add a new row rather than editing the old one.
 
 | Date | SHA | Check | How | Where | Result | Files |
 | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-15 | 4f85878 | Orbit tilt and turn sliders move the orrery live over the home screen | phone, by you | phone | Works well | native/ios/WakeOn/MemoryOrbit.swift, native/ios/WakeOn/HomeView.swift |
 | 2026-12-15 | 4f85878 | Orbit tuner build runs on the phone | deploy-phone.py --launch (devicectl) | phone | Installed and launched. Not looked at on the phone: the Orbits sheet, live dragging | native/ios/WakeOn/MemoryOrbit.swift, native/ios/WakeOn/HomeView.swift |
 | 2026-12-15 | 4f85878 | Orbit tilt and turn sliders sit in a short sheet over the live home screen; the orrery follows them | simulator screenshots (-orbit-tuner at defaults and 80°/0°, -settings), WakeOn unit tests | sim | Sheet 250 pt tall, orrery visible and moving above it; at 80°/0° the orbits read as near-circles. Settings shows "Orbits: Tilt 32°, turn -31°". 264 tests, 0 failures. Not checked: tapping Orbits in Settings to open the sheet, dragging live (no tap access to the simulator), the phone (install failed, phone off Wi-Fi) | native/ios/WakeOn/MemoryOrbit.swift, native/ios/WakeOn/HomeView.swift |
 | 2026-12-15 | 5c1a4a3 | Orrery home screen build runs on the phone | deploy-phone.py --launch (devicectl) | phone | Installed and launched. Screen not seen, CPU not measured: Instruments saw the phone as offline over Wi-Fi | native/ios/WakeOn/MemoryOrbit.swift, native/ios/WakeOn/HomeView.swift |
