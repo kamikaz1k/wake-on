@@ -13,6 +13,7 @@ When a check is redone, add a new row rather than editing the old one.
 
 | Date | SHA | Check | How | Where | Result | Files |
 | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-15 | 3a02900 | No clouds on the memories; horizon cloud banks still drift at the bottom | simulator screenshots (dark, light), WakeOn unit tests, deploy-phone.py --launch | sim, phone | Sim: memories bare, cloud banks along the bottom in both modes. 264 tests, 0 failures. Phone: installed and launched, screen not seen | native/ios/WakeOn/MemoryOrbit.swift, native/ios/WakeOn/MemorySky.swift |
 | 2026-12-15 | ecd7c0a | Clouds switch in the Orbits sheet puts each memory in a small cloud with a wisp | simulator screenshots (orbitClouds on: dark with the sheet, dark, light, light at 80°/0°), WakeOn unit tests | sim | Clouds sit under each picture, wisps in front, hazier on the far side; belt lights stay bare. 264 tests, 0 failures. Not checked: flipping the switch by tap, CPU cost | native/ios/WakeOn/MemoryOrbit.swift |
 | 2026-12-15 | ecd7c0a | Clouds build runs on the phone | deploy-phone.py --launch (devicectl) | phone | Installed and launched. The Clouds switch not tried on the phone | native/ios/WakeOn/MemoryOrbit.swift |
 | 2026-12-15 | 4f85878 | Orbit tilt and turn sliders move the orrery live over the home screen | phone, by you | phone | Works well | native/ios/WakeOn/MemoryOrbit.swift, native/ios/WakeOn/HomeView.swift |
