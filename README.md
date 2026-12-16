@@ -17,7 +17,7 @@ The main client is now a native iPhone app (`native/ios`). Press the Action Butt
 volume, Google Maps, an in-app browser, visuals and Obsidian notes.
 
 <p>
-  <img src="docs/images/ios-home.png" width="250" alt="Home screen: Start chat, chat history, settings">
+  <img src="docs/images/ios-home.png" width="250" alt="Home screen: memories circle the orb like an orrery, over a night sky">
   <img src="docs/images/ios-call-spotify.png" width="250" alt="A call: 'Play Come Sail Away by Styx', the tool steps collapsed into 'Searched the web, opened Spotify'">
   <img src="docs/images/ios-call-visual.png" width="250" alt="A call: the weather in Paris shown as a bar chart">
 </p>
