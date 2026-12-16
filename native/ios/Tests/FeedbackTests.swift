@@ -109,8 +109,9 @@ final class FeedbackTests: XCTestCase {
         let app = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("WakeOn")
         for file in try FileManager.default.contentsOfDirectory(atPath: app.path) where file.hasSuffix(".swift")
-            // Spotify's Web API takes Spotify's own token; Pixie's build header isn't for it.
-            && file != "LobbyServer.swift" && file != "SpotifyAccount.swift" {
+            // Spotify's Web API takes Spotify's own token; Pixie's build header isn't for it. The
+            // admin view signs with the owner's admin token, not a person's code.
+            && file != "LobbyServer.swift" && file != "SpotifyAccount.swift" && file != "AdminView.swift" {
             let source = try String(contentsOf: app.appendingPathComponent(file), encoding: .utf8)
             XCTAssertFalse(source.contains("forHTTPHeaderField: \"Authorization\""), file)
         }

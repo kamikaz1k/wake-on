@@ -41,4 +41,19 @@ final class LobbyServerTests: XCTestCase {
         XCTAssertEqual(problem?.needsNewCode, false)
         XCTAssertEqual(problem?.message, "You've used today's calls. More at 7:00\u{202F}PM.")
     }
+
+    /// Settings › Admin shows only when deploy-phone.py put the admin token in the build.
+    func testAdminOnlyWithAToken() {
+        XCTAssertNil(Admin.token(info: [:]))
+        XCTAssertNil(Admin.token(info: ["PixieAdminToken": ""]))
+        XCTAssertNil(Admin.token(info: ["PixieAdminToken": "$(PIXIE_ADMIN_TOKEN)"]))
+        XCTAssertEqual(Admin.token(info: ["PixieAdminToken": "abc"]), "abc")
+    }
+
+    func testAdminSummaryDecodesTheServersReply() throws {
+        let json = #"{"days":7,"since":"2026-12-10","prices":{},"unpriced":["summaries"],"total":2.1,"people":[{"name":"alex","cost":2.05,"parts":{"voice":0.5,"lookups":1.55},"calls":2,"minutes":10,"lastDay":"2026-12-16","build":"0.1.0 (1) abc"}],"daily":[{"day":"2026-12-16","cost":2.1}],"feedback":[{"at":"2026-12-16T10:00:00.000Z","name":"alex","feedback":"Too loud","context":"","app":"","warnings":[],"settings":[]}]}"#
+        let summary = try JSONDecoder().decode(Admin.Summary.self, from: Data(json.utf8))
+        XCTAssertEqual(summary.people.first?.parts["lookups"], 1.55)
+        XCTAssertEqual(summary.feedback.first?.feedback, "Too loud")
+    }
 }

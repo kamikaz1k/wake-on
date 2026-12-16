@@ -2726,6 +2726,13 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>92763F8E19B72D8FA2250D93</key>
+		<dict>
+			<key>fileRef</key>
+			<string>EF9E252434A1114363B533C4</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>93421563D67A7CA1779FC6D5</key>
 		<dict>
 			<key>isa</key>
@@ -3222,6 +3229,7 @@
 			<key>files</key>
 			<array>
 				<string>8E822F5F5DE4A920CD1B1B85</string>
+				<string>92763F8E19B72D8FA2250D93</string>
 				<string>9DE50567EB25220EB9BD3638</string>
 				<string>1DA5A8F982B7C161E74C041E</string>
 				<string>F29E91B590F34040D4912AA5</string>
@@ -3799,6 +3807,7 @@
 			<key>children</key>
 			<array>
 				<string>F0EB0913A01EEAD3C5C8FE4F</string>
+				<string>EF9E252434A1114363B533C4</string>
 				<string>575F999A9F416771ED8186A6</string>
 				<string>B29C300FCD297635482D352B</string>
 				<string>E8B8A81C6CA1C88BC84CAD95</string>
@@ -4447,6 +4456,17 @@
 			<string>694224480C1EF786AF578D9C</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
+		</dict>
+		<key>EF9E252434A1114363B533C4</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/AdminView.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>F0EB0913A01EEAD3C5C8FE4F</key>
 		<dict>

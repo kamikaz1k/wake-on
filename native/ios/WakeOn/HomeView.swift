@@ -360,6 +360,10 @@ struct SettingsView: View {
                         onboardingDone = false
                     }
                     .accessibilityIdentifier("settings-onboarding")
+                    if let token = Admin.token {
+                        NavigationLink("Admin") { AdminView(token: token) }
+                            .accessibilityIdentifier("settings-admin")
+                    }
                     #if DEBUG
                     Button("Developer") { showDeveloper = true }
                         .accessibilityIdentifier("settings-developer")

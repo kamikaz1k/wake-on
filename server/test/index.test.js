@@ -525,3 +525,37 @@ test("bubble pictures need a valid code, a short subject, and stay under the dai
   assert.equal((await handle(imageRequest("a", t.code), t.env, imageUpstream(sent))).status, 429);
   assert.equal(sent.length, 0);
 });
+
+function listingKv(entries) {
+  const store = kv(entries);
+  store.list = async ({ prefix }) => ({ keys: [...store.map.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name })), list_complete: true });
+  return store;
+}
+
+test("admin summary needs the admin token, and costs each person's usage", async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const usage = listingKv({
+    [`stats:${day}:alex`]: JSON.stringify({ calls: 2, seconds: 600, input_tokens: 2_000_000, cached_tokens: 1_000_000, output_tokens: 100_000, summaries: 1, summary_input_tokens: 10, build: "0.1.0 (1) abc" }),
+    [`stats:${day}:sam`]: JSON.stringify({ calls: 1, seconds: 60 }),
+    [`stats:2000-01-01:old`]: JSON.stringify({ calls: 9, seconds: 6000 }),
+    [`feedback:${day}T10:00:00.000Z:alex:ab12`]: JSON.stringify({ at: `${day}T10:00:00.000Z`, name: "alex", feedback: "Too loud" }),
+  });
+  const env = { USAGE: usage, ADMIN_TOKEN: "admin-secret" };
+  const get = (token) => handle(new Request("https://worker.example/v1/admin/summary?days=7",
+    { headers: token ? { Authorization: `Bearer ${token}` } : {} }), env, async () => { throw new Error("no upstream"); });
+  assert.equal((await get()).status, 401);
+  assert.equal((await get("wrong")).status, 401);
+  assert.equal((await handle(new Request("https://worker.example/v1/admin/summary", { headers: { Authorization: "Bearer x" } }),
+    { USAGE: usage }, async () => {})).status, 401, "no ADMIN_TOKEN set means no admin");
+  const body = await (await get("admin-secret")).json();
+  assert.deepEqual(body.people.map((p) => p.name), ["alex", "sam"]);
+  const alex = body.people[0];
+  // 10 min × $0.05 + 1M uncached × $1 + 1M cached × $0.05 + 0.1M out × $5
+  assert.equal(alex.parts.voice, 0.5);
+  assert.equal(alex.parts.lookups, 1.55);
+  assert.equal(alex.cost, 2.05);
+  assert.equal(alex.build, "0.1.0 (1) abc");
+  assert.deepEqual(body.unpriced, ["summaries"]);
+  assert.equal(body.total, 2.1);
+  assert.equal(body.feedback[0].feedback, "Too loud");
+});

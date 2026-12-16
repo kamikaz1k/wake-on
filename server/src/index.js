@@ -19,6 +19,9 @@
 //   ALLOWED_MODELS       comma-separated voice models (default gpt-live-1.1,gpt-live-1)
 //   ALLOWED_BACKEND_MODELS comma-separated delegation models (default gpt-6.1-terra,gpt-5.6-terra)
 //   DAILY_SUMMARIES      memory summaries per code per UTC day (default 200; about one per note)
+//   ADMIN_TOKEN          secret: unlocks GET /v1/admin/summary (cost per person, feedback). Only
+//                        the owner's phone builds carry it (deploy-phone.py); unset = no admin
+//   PRICES               optional JSON overriding ADMIN_PRICES (dollars per minute / per 1M tokens)
 //
 // Invite codes are signed, so checking one needs no storage: `<name>-<key id>-<signature>`,
 // e.g. `alex-1-7k2mq9xd4r8w`, where the signature is the first 60 bits of
@@ -131,6 +134,9 @@ export async function handle(request, env, upstream, ctx = { waitUntil: () => {}
   }
   if (url.pathname === "/v1/feedback" && request.method === "POST") {
     return saveFeedback(request, env);
+  }
+  if (url.pathname === "/v1/admin/summary" && request.method === "GET") {
+    return adminSummary(request, env, url);
   }
   if (url.pathname !== "/v1/live/sessions") return error(404, "not_found", "Unknown path.");
   if (request.method !== "POST") return error(405, "method_not_allowed", "Use POST.");
@@ -489,6 +495,93 @@ export async function addStats(env, name, add, { build = "", day = new Date().to
   }
   if (build) stats.build = build;
   await env.USAGE.put(key, JSON.stringify(stats), { expirationTtl: 90 * 24 * 3600 });
+}
+
+/** Estimated prices, dollars: the voice model per billed minute and text models per 1M tokens.
+ * Null where no price is known yet (shown as "no price" in the admin view); PRICES overrides. */
+export const ADMIN_PRICES = {
+  voice_minute: 0.05, // gpt-live-1.1, active
+  lookup: { input: 1.0, cached: 0.05, output: 5.0 }, // gpt-6.1-terra
+  refresh: { input: 1.0, output: 5.0 }, // gpt-6.1-terra
+  summary: { input: null, output: null }, // gpt-6.2-sol
+  concept: { input: null, output: null }, // gpt-6.2-sol
+  image: { output: null }, // gpt-image-2.6-flare
+};
+
+/** One day's stats for one person in dollars, by part; parts with no price are left out and
+ * named in `unpriced`. */
+export function costOf(s, prices = ADMIN_PRICES) {
+  const parts = {}, unpriced = [];
+  const per = (rate, n) => (rate == null ? null : (rate * (n || 0)) / 1e6);
+  const add = (part, used, values) => {
+    if (!used) return;
+    if (values.some((v) => v == null)) { unpriced.push(part); return; }
+    parts[part] = (parts[part] || 0) + values.reduce((a, b) => a + b, 0);
+  };
+  add("voice", s.seconds, [prices.voice_minute == null ? null : (prices.voice_minute * (s.seconds || 0)) / 60]);
+  const uncached = Math.max(0, (s.input_tokens || 0) - (s.cached_tokens || 0));
+  add("lookups", s.input_tokens || s.output_tokens, [per(prices.lookup.input, uncached), per(prices.lookup.cached, s.cached_tokens), per(prices.lookup.output, s.output_tokens)]);
+  add("summaries", s.summaries, [per(prices.summary.input, s.summary_input_tokens), per(prices.summary.output, s.summary_output_tokens)]);
+  add("concepts", s.concepts, [per(prices.concept.input, s.concept_input_tokens), per(prices.concept.output, s.concept_output_tokens)]);
+  add("pictures", s.images, [per(prices.image.output, s.image_output_tokens)]);
+  add("app refreshes", s.refreshes, [per(prices.refresh.input, s.refresh_input_tokens), per(prices.refresh.output, s.refresh_output_tokens)]);
+  return { parts, unpriced, total: Object.values(parts).reduce((a, b) => a + b, 0) };
+}
+
+async function listKeys(env, prefix) {
+  const names = [];
+  let cursor;
+  do {
+    const page = await env.USAGE.list({ prefix, cursor });
+    names.push(...page.keys.map((k) => k.name));
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return names;
+}
+
+/** The owner's view: each person's usage and estimated cost over the last `days` (default 30,
+ * at most 90), cost per day, and the newest feedback (at most 100). */
+async function adminSummary(request, env, url) {
+  const token = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  if (!env.ADMIN_TOKEN || !token || !sameText(await sha256(token), await sha256(env.ADMIN_TOKEN))) {
+    return error(401, "not_admin", "Not allowed.");
+  }
+  let prices = ADMIN_PRICES;
+  try { if (env.PRICES) prices = { ...ADMIN_PRICES, ...JSON.parse(env.PRICES) }; } catch {}
+  const days = Math.min(90, Math.max(1, Number(url.searchParams.get("days")) || 30));
+  const since = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
+  const statKeys = (await listKeys(env, "stats:")).filter((k) => k.split(":")[1] >= since).sort();
+  const people = {}, daily = {};
+  const unpriced = new Set();
+  await Promise.all(statKeys.map(async (key) => {
+    const [, day, name] = key.split(":");
+    let s = {};
+    try { s = JSON.parse((await env.USAGE.get(key)) || "{}"); } catch {}
+    const cost = costOf(s, prices);
+    cost.unpriced.forEach((u) => unpriced.add(u));
+    const p = people[name] || (people[name] = { name, cost: 0, parts: {}, calls: 0, minutes: 0, lastDay: "", build: "" });
+    p.cost += cost.total;
+    for (const [part, v] of Object.entries(cost.parts)) p.parts[part] = (p.parts[part] || 0) + v;
+    p.calls += s.calls || 0;
+    p.minutes += (s.seconds || 0) / 60;
+    if (day >= p.lastDay) { p.lastDay = day; if (s.build) p.build = s.build; }
+    daily[day] = (daily[day] || 0) + cost.total;
+  }));
+  const round = (n) => Math.round(n * 10000) / 10000;
+  const list = Object.values(people).map((p) => ({ ...p, cost: round(p.cost), minutes: Math.round(p.minutes * 10) / 10,
+    parts: Object.fromEntries(Object.entries(p.parts).map(([k, v]) => [k, round(v)])) }))
+    .sort((a, b) => b.cost - a.cost);
+  const feedbackKeys = (await listKeys(env, "feedback:")).sort().reverse().slice(0, 100);
+  const feedback = (await Promise.all(feedbackKeys.map(async (key) => {
+    try { return JSON.parse(await env.USAGE.get(key)); } catch { return null; }
+  }))).filter(Boolean);
+  return json(200, {
+    days, since, prices, unpriced: [...unpriced].sort(),
+    total: round(list.reduce((a, p) => a + p.cost, 0)),
+    people: list,
+    daily: Object.entries(daily).sort().map(([day, cost]) => ({ day, cost: round(cost) })),
+    feedback,
+  });
 }
 
 const PROBLEMS = {

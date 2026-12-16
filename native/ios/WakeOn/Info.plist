@@ -55,6 +55,8 @@
 	<string>Pixie reads and adds your reminders when you ask, like “remind me to call Mom at 5” or “add milk to my groceries”.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
+	<key>PixieAdminToken</key>
+	<string>$(PIXIE_ADMIN_TOKEN)</string>
 	<key>PixieCommit</key>
 	<string>$(PIXIE_COMMIT)</string>
 	<key>UIApplicationSceneManifest</key>

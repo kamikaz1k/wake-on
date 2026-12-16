@@ -97,6 +97,19 @@ def commit() -> str:
     return head + ("-dirty" if dirty else "")
 
 
+ADMIN_TOKEN = Path.home() / ".config" / "pixie" / "admin-token"
+
+
+def admin_flag() -> list[str]:
+    """The server's admin token (outside the repo), so Settings › Admin works on the owner's
+    phone. TestFlight builds never get it."""
+    try:
+        token = ADMIN_TOKEN.read_text().strip()
+    except OSError:
+        return []
+    return [f"PIXIE_ADMIN_TOKEN={token}"] if token else []
+
+
 def build() -> tuple[bool, str]:
     flags = asc_flags()
     # A build number from the time, like TestFlight's, so Settings tells phone builds apart.
@@ -106,7 +119,7 @@ def build() -> tuple[bool, str]:
         ["xcodebuild", "-project", str(PROJECT), "-scheme", "WakeOn", "-configuration", "Debug",
          "-destination", "generic/platform=iOS", "-derivedDataPath", str(DERIVED),
          "-allowProvisioningUpdates", *flags, f"DEVELOPMENT_TEAM={TEAM}",
-         f"CURRENT_PROJECT_VERSION={number}", f"PIXIE_COMMIT={commit()}", "build"],
+         f"CURRENT_PROJECT_VERSION={number}", f"PIXIE_COMMIT={commit()}", *admin_flag(), "build"],
         capture_output=True, text=True, env=ENV)
     output = result.stdout + result.stderr
     errors = sorted({l.strip() for l in output.splitlines() if "error:" in l})
