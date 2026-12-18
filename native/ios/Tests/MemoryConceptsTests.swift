@@ -223,4 +223,43 @@ final class MemoryConceptsTests: XCTestCase {
         XCTAssertEqual(concepts.first?.imageSubject, "a hockey puck")
         XCTAssertEqual(MemoryConcept(label: "Lisbon", symbol: "airplane", prompt: "p").imageSubject, "Lisbon")
     }
+
+    /// A picture is made seconds after its memory arrives; it used to pop in at full strength
+    /// (2026-12-18). It and the memory fade in slowly, with no jump between frames.
+    func testNewMemoriesAndTheirPicturesFadeIn() {
+        let orrery = Orrery(), frame = 1.0 / 30
+        var t = 1000.0
+        _ = orrery.step(["old"], to: t, pictured: ["old"])
+        XCTAssertEqual(orrery.places["old"]?.picture, 1, "no picture fade for what was already there")
+        XCTAssertEqual(orrery.places["old"]?.fade, Orrery.openingFade)
+
+        func run(_ ids: [String], seconds: Double, pictured: Set<String>, value: (Orrery.Place) -> Double) -> [Double] {
+            (0..<Int(seconds / frame)).map { _ in
+                t += frame
+                _ = orrery.step(ids, to: t, pictured: pictured)
+                return value(orrery.places["new"]!)
+            }
+        }
+        func assertGentle(_ values: [Double], _ name: String) {
+            XCTAssertLessThan(values.first!, 0.02, name)
+            XCTAssertEqual(values.last!, 1, accuracy: 0.001, name)
+            XCTAssertLessThan(zip(values, values.dropFirst()).map { abs($1 - $0) }.max()!, 0.02, name)
+            XCTAssertLessThan(values[Int(1 / frame)], 0.25, "\(name): still faint after a second")
+        }
+        // The memory arrives with no picture yet, then the picture is made.
+        assertGentle(run(["new", "old"], seconds: 5, pictured: ["old"]) { $0.appear(at: t) }, "memory")
+        XCTAssertEqual(orrery.places["new"]?.picture, 0)
+        assertGentle(run(["new", "old"], seconds: 5, pictured: ["old", "new"]) { Orrery.ease($0.picture) }, "picture")
+        // Pushed out to the belt: the picture fades to a light.
+        let many = ["a", "b", "c", "d", "e", "new"]
+        assertGentle(run(many, seconds: 5, pictured: ["new"]) { Orrery.ease($0.light) }, "light")
+        XCTAssertEqual(orrery.places["new"]!.picture, 0, accuracy: 0.001)
+    }
+
+    /// With Reduce Motion no more frames come, so everything shows at once.
+    func testReduceMotionShowsMemoriesAtOnce() {
+        let orrery = Orrery()
+        XCTAssertEqual(orrery.step(["a"], to: 1000, frozen: true)[0].appear(at: 1000), 1)
+        XCTAssertEqual(orrery.step(["a"], to: 1001, frozen: true, pictured: ["a"])[0].picture, 1)
+    }
 }

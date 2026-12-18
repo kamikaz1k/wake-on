@@ -44,11 +44,12 @@ struct MemoryOrbit<Orb: View>: View {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion || scenePhase != .active)) { timeline in
                 let t = timeline.date.timeIntervalSinceReferenceDate
                 let ranked = Orrery.ranked(bubbles, now: timeline.date)
-                let places = orrery.step(ranked.map(\.label), to: t, frozen: reduceMotion)
+                let pictures = Dictionary(ranked.compactMap { c in images.image(for: c).map { (c.id, $0) } }) { a, _ in a }
+                let places = orrery.step(ranked.map(\.label), to: t, frozen: reduceMotion,
+                                         pictured: Set(ranked.filter { pictures[$0.id] != nil }.map(\.label)))
                 let view = Orrery.Camera(size: proxy.size, elevation: elevation, roll: roll, t: reduceMotion ? 0 : t)
                 let scene = Orrery.Scene(view: view, concepts: ranked, places: places, t: t)
                 let style = Orrery.Style(night: colorScheme == .dark)
-                let pictures = Dictionary(ranked.compactMap { c in images.image(for: c).map { (c.id, $0) } }) { a, _ in a }
                 ZStack {
                     // The air clears round the orb.
                     RadialGradient(stops: Self.clearing, center: .center, startRadius: 0, endRadius: 210)
@@ -109,12 +110,31 @@ final class Orrery {
     /// How many memories fit on the inner and second rings; the rest are lights in the belt.
     static let ringSizes = [2, 3]
 
+    /// Seconds a new memory, or a picture that has just been made, takes to fade in: slow, like
+    /// the sky. The memories already there when the screen opens come up in `openingFade`.
+    static let fade = 4.0
+    static let openingFade = 1.2
+
     struct Place: Equatable {
         var angle: Double
         var radius: Double
         var ring: Int
-        /// When it started to appear.
+        /// When it started to appear, and how long that takes.
         var born: Double
+        var fade: Double
+        /// How much of its picture shows, 0…1. Pictures are made seconds after the memory
+        /// arrives, so they fade in on their own (they used to pop in, 2026-12-18).
+        var picture: Double
+        /// How much it's a light in the belt, 0…1: cross-fades with the picture on changing rings.
+        var light: Double
+
+        func appear(at t: Double) -> Double { Orrery.ease((t - born) / fade) }
+    }
+
+    /// Starts and ends gently.
+    static func ease(_ u: Double) -> Double {
+        let u = min(1, max(0, u))
+        return u * u * (3 - 2 * u)
     }
 
     private(set) var places: [String: Place] = [:]
@@ -134,20 +154,29 @@ final class Orrery {
 
     static func period(_ radius: Double) -> Double { innerPeriod * pow(radius / radii[0], 1.5) }
 
-    /// Places for `ids` (ranked) at time `t`, in the same order.
-    func step(_ ids: [String], to t: Double, frozen: Bool = false) -> [Place] {
+    /// Places for `ids` (ranked) at time `t`, in the same order. `pictured`: those whose picture
+    /// is ready. `frozen` (Reduce Motion): nothing moves, and everything shows at once, as no
+    /// more frames come.
+    func step(_ ids: [String], to t: Double, frozen: Bool = false, pictured: Set<String> = []) -> [Place] {
+        let launching = lastTime == nil
         let dt = frozen ? 0 : min(max(t - (lastTime ?? t), 0), 0.1)
         defer { lastTime = t }
         let keep = Set(ids)
         places = places.filter { keep.contains($0.key) }
         let opening = places.isEmpty
         let belt = max(0, ids.count - Self.ringSizes[0] - Self.ringSizes[1])
+        var newcomers = 0
         for (rank, id) in ids.enumerated() {
             let ring = Self.ring(rank: rank), target = Self.radii[ring]
             if var place = places[id] {
                 place.radius += (target - place.radius) * (1 - exp(-dt / 1.2))
                 place.angle += dt * 2 * .pi / Self.period(place.radius)
                 place.ring = ring
+                let change = frozen ? 1 : dt / Self.fade
+                let picture = ring < 2 && pictured.contains(id) ? 1.0 : 0, light = ring == 2 ? 1.0 : 0
+                place.picture += min(change, max(-change, picture - place.picture))
+                place.light += min(change, max(-change, light - place.light))
+                if frozen { place.born = -.infinity }
                 places[id] = place
                 continue
             }
@@ -163,7 +192,12 @@ final class Orrery {
             } else {
                 angle = Self.widestGap(places.values.filter { $0.ring == ring }.map(\.angle))
             }
-            places[id] = Place(angle: angle, radius: target, ring: ring, born: t + (opening ? 0.2 + Double(rank) * 0.12 : 0))
+            // Several new ones come up one after another.
+            let delay = launching ? 0.2 + Double(rank) * 0.12 : Double(newcomers) * 0.6
+            newcomers += 1
+            places[id] = Place(angle: angle, radius: target, ring: ring, born: frozen ? -.infinity : t + delay,
+                               fade: launching ? Self.openingFade : Self.fade,
+                               picture: ring < 2 && pictured.contains(id) ? 1 : 0, light: ring == 2 ? 1 : 0)
         }
         return ids.compactMap { places[$0] }
     }
@@ -245,9 +279,8 @@ final class Orrery {
             bodies = zip(concepts, places).map { concept, place in
                 let p = view.project(place.radius, place.angle)
                 let size = (40 + 22 * concept.weight) * p.k * (place.ring == 1 ? 0.92 : 1) * view.scale
-                let u = min(1, max(0, (t - place.born) / 1.2))
                 return Body(concept: concept, place: place, point: p.point, z: p.z, k: p.k, size: size,
-                            appear: 1 - pow(1 - u, 3), view: view)
+                            appear: place.appear(at: t), view: view)
             }.sorted { $0.z > $1.z }
         }
 
@@ -331,11 +364,13 @@ final class Orrery {
         static func hash(_ n: Double) -> Double { let s = sin(n * 127.1 + 311.7) * 43758.5453; return s - s.rounded(.down) }
 
         private func draw(_ body: Body, in c: inout GraphicsContext, style: Style, pictures: [String: UIImage]) {
-            c.opacity = body.appear
-            if body.place.ring == 2 {
+            let light = Orrery.ease(body.place.light)
+            if light > 0 {
+                c.opacity = body.appear * light
                 glint(at: body.point, radius: (1.5 + 1.3 * body.concept.weight) * body.k, alpha: 0.95 + (0.62 - 0.95) * body.far, in: &c, style: style)
-                return
             }
+            guard light < 1 else { return }
+            c.opacity = body.appear * (1 - light)
             // A trail: the stretch of orbit it has just travelled, fading in towards it.
             let n = 16, length = 0.95
             var trail = Path()
@@ -349,7 +384,8 @@ final class Orrery {
                                                                    .init(color: style.line.opacity(0.33 * a), location: 0.5),
                                                                    .init(color: style.line.opacity(a), location: 1)]),
                                                   startPoint: tail, endPoint: body.point), lineWidth: 1)
-            guard let image = pictures[body.concept.id] else { return }
+            guard let image = pictures[body.concept.id], body.place.picture > 0 else { return }
+            c.opacity = body.appear * Orrery.ease(body.place.picture)
             picture(image, at: body.point, size: body.size, far: body.far,
                     lit: 0.62 + 0.38 * min(1, max(0, 0.5 + body.z / 120)), in: &c, style: style)
         }
