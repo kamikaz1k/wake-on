@@ -7,7 +7,7 @@ struct LiveVoiceConfig {
     var endpoint = URL(string: "https://api.openai.com/v1/live/sessions")!
     var model = "gpt-live-1.2"
     var voice = "marin"
-    /// Voices offered in settings, checked against gpt-live-1 and gpt-live-1.1 on the phone (see voiceKey).
+    /// Voices offered in settings, all accepted by gpt-live-1.2 (2026-12-18; its docs list only marin).
     static let voices = ["marin", "cedar", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse"]
     static let voiceKey = "voice.name"
     static var chosenVoice: String {
