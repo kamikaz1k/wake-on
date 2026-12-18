@@ -253,6 +253,8 @@ struct SettingsView: View {
     @State private var copiedBuild = false
     @ObservedObject private var memory: MemoryStore = .shared
     /// "-memory" opens Settings › Memory, for screenshots.
+    /// "-settings -story" opens Settings › Year Storybook, for screenshots.
+    @State private var openStory = ProcessInfo.processInfo.arguments.contains("-story")
     @State private var openMemory = ProcessInfo.processInfo.arguments.contains("-memory")
 
     var body: some View {
@@ -365,6 +367,9 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings-admin")
                     }
                     #if DEBUG
+                    // Not in TestFlight builds until the pages exist (docs/storybook.md).
+                    NavigationLink("Year Storybook") { StoryView() }
+                        .accessibilityIdentifier("settings-story")
                     Button("Developer") { showDeveloper = true }
                         .accessibilityIdentifier("settings-developer")
                     #endif
@@ -396,6 +401,9 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showDeveloper) { AdvancedView(controller: wake) }
             .navigationDestination(isPresented: $openMemory) { MemoryView() }
+            #if DEBUG
+            .navigationDestination(isPresented: $openStory) { StoryView() }
+            #endif
         }
     }
 

@@ -1,0 +1,42 @@
+# Year storybook
+
+A twelve-page book of the last twelve months, made from the phone's photos: one snow globe per
+month. Built in steps; only Debug builds show it (Settings › Year Storybook) until the pages exist.
+
+## The book
+
+- **A page** is a snow globe (the orb's shape). The month's main photo stands inside as a
+  cut-out with the rest of it soft behind, and two or three more hang as ornaments. One or two
+  lines of story underneath. The weather follows the month: snow, petals, fireflies, leaves.
+  Shake or swipe to turn the page.
+- **Cover:** the orrery with twelve ornaments. **Last page:** all twelve on a lit tree, with a
+  message from the sender.
+- **Themes** set who comes first, the tone and the colours. First theme: partner and mother in
+  one book, mixing months about the two of them with months about them as a parent, ending on a
+  letter.
+
+## Steps
+
+1. **Photo scan (built).** `StoryScanner` reads the photo library, `StoryVision` looks at each
+   photo on the phone, `StoryPicker` groups them into moments and picks five a month. Nothing is
+   uploaded, and photos that exist only in iCloud are skipped rather than downloaded.
+2. **Who it's about.** Tap a few photos of the person; similar faces count for more. iOS doesn't
+   give apps the names in the People album, so this has to be learned from examples. Untested.
+3. **One finished globe page**, then all twelve, the cover and the ending.
+4. **Words.** A line per month, typed by the user or written from their answers to Pixie's
+   questions ("What was happening here?"). Only text goes to OpenAI: month, kind of place, what's in the
+   photo, and the answers.
+5. **Share.** The book is made into a video on the phone and handed to the iOS share sheet, so
+   the person it's for needs no app. Photos in it leave the phone only when the user shares it.
+
+## Typing to Pixie
+
+Needed for step 4, and useful anywhere talking isn't possible. Plan: a text chat that sends to
+the lookup model directly, with the same tools, memory and chat history, instead of typing into a
+voice call. No microphone, no spoken reply, and no per-minute voice cost. The chat view already
+exists (`ChatUI`). Calls and text chats should be resumable as each other.
+
+## Before it ships to testers
+
+Update the privacy policy and App Store privacy answers for photo access, and take the Debug
+check off the Settings row.
