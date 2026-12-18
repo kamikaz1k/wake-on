@@ -285,7 +285,7 @@ Shortcut titles and the server's copy say "Pixie" on their own. The wake thresho
 Architecture, latency design and every experiment: [docs/ios-voice-latency.md](../../docs/ios-voice-latency.md).
 Raw measurements: [docs/measurements/2026-10-25-ios-voice](../../docs/measurements/2026-10-25-ios-voice/README.md).
 
-**Talk to Pixie** starts a two-way voice conversation with OpenAI's `gpt-live-1`
+**Talk to Pixie** starts a two-way voice conversation with OpenAI's `gpt-live-1.2`
 over WebRTC, straight from the phone. There is no relay server. Questions that
 need current information are delegated to `gpt-6.1-terra` with hosted web
 search. This uses an **OpenAI API key** and is billed per use to that API

@@ -16,7 +16,7 @@
 //                        X-Pixie-Build header; scripts/usage.mjs prints them)
 //   DAILY_CALLS          calls per code per UTC day (default 40)
 //   GLOBAL_DAILY_CALLS   calls per UTC day across everyone (default 300)
-//   ALLOWED_MODELS       comma-separated voice models (default gpt-live-1.1,gpt-live-1)
+//   ALLOWED_MODELS       comma-separated voice models (default gpt-live-1.2,gpt-live-1.1,gpt-live-1)
 //   ALLOWED_BACKEND_MODELS comma-separated delegation models (default gpt-6.1-terra,gpt-5.6-terra)
 //   DAILY_SUMMARIES      memory summaries per code per UTC day (default 200; about one per note)
 //   ADMIN_TOKEN          secret: unlocks GET /v1/admin/summary (cost per person, feedback). Only
@@ -500,7 +500,7 @@ export async function addStats(env, name, add, { build = "", day = new Date().to
 /** Estimated prices, dollars: the voice model per billed minute and text models per 1M tokens.
  * Null where no price is known yet (shown as "no price" in the admin view); PRICES overrides. */
 export const ADMIN_PRICES = {
-  voice_minute: 0.05, // gpt-live-1.1, active
+  voice_minute: 0.05, // gpt-live-1.2 and 1.1, active audio
   lookup: { input: 1.0, cached: 0.05, output: 5.0 }, // gpt-6.1-terra
   refresh: { input: 1.0, output: 5.0 }, // gpt-6.1-terra
   summary: { input: null, output: null }, // gpt-6.2-sol
@@ -634,7 +634,7 @@ export function checkSession(body, env) {
   const session = body && body.session;
   if (!session || typeof session !== "object") return "Missing session.";
   if (!body.transport || body.transport.type !== "webrtc") return "Only WebRTC calls are allowed.";
-  const models = list(env.ALLOWED_MODELS, "gpt-live-1.1,gpt-live-1");
+  const models = list(env.ALLOWED_MODELS, "gpt-live-1.2,gpt-live-1.1,gpt-live-1");
   if (!models.includes(session.model)) return `Model ${session.model} isn't allowed.`;
   const delegation = session.delegation;
   if (delegation) {

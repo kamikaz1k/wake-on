@@ -52,7 +52,7 @@ function call(body, code) {
 
 const goodBody = () => ({
   session: {
-    model: "gpt-live-1.1",
+    model: "gpt-live-1.2",
     instructions: "You are Pixie.",
     audio: { output: { voice: "marin" } },
     delegation: { type: "responses", responses: { model: "gpt-6.1-terra", tools: [{ type: "web_search" }] } },
@@ -334,6 +334,20 @@ test("each person's stats keep the app build they last used, from calls and usag
   await handle(usageRequest(report, t.code), t.env, t.upstream, ctx);
   await Promise.all(pending);
   assert.equal(JSON.parse(t.usage.map.get(`stats:${t.day}:alex`)).build, "0.1.0 (202611271426) fae64eb");
+});
+
+test("the app's voice model is allowed, and builds still on the older ones keep working", () => {
+  const swift = readFileSync(new URL("../../native/ios/WakeOn/OpenAILiveVoiceProvider.swift", import.meta.url), "utf8");
+  const appModel = swift.match(/var model = "([^"]+)"/)[1];
+  const wrangler = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+  const deployed = { ALLOWED_MODELS: wrangler.match(/^ALLOWED_MODELS = "(.*)"/m)[1] };
+  for (const env of [{}, deployed]) {
+    for (const model of [appModel, "gpt-live-1.1", "gpt-live-1"]) {
+      const body = goodBody();
+      body.session.model = model;
+      assert.equal(checkSession(body, env), null, model);
+    }
+  }
 });
 
 test("the app's delegation model is allowed, and builds still on the older model keep working", () => {
