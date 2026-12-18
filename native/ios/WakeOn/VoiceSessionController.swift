@@ -425,6 +425,7 @@ final class VoiceSessionController: ObservableObject {
         serverEventCounts = [:]
         goodbyeHeard = false
         lastLobbyActive = nil
+        unspokenAnswer = nil
         waitingSince = nil
         lookupDoneAt = nil
         lastUserWordsAt = nil
@@ -710,6 +711,8 @@ final class VoiceSessionController: ObservableObject {
         config.memory = MemoryStore.shared.callText
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
+        // --model <id>: compare voice models on the same request.
+        if let index = args.firstIndex(of: "--model"), index + 1 < args.count { config.model = args[index + 1] }
         if args.contains("--no-delegation") { config.delegation = false }
         if args.contains("--no-web-search") { config.webSearch = false }
         if let index = args.firstIndex(of: "--ice-quiet"), index + 1 < args.count, let ms = Int(args[index + 1]) {
@@ -865,6 +868,7 @@ final class VoiceSessionController: ObservableObject {
                 nudgedAt = nil
                 checkInHeardAt = nil
                 lastUserWordsAt = uptimeSeconds(time)
+                unspokenAnswer = nil
             }
         case "session.output_transcript.delta":
             enableDeferredVoiceProcessing(reason: "reply")
@@ -880,6 +884,7 @@ final class VoiceSessionController: ObservableObject {
                 exchanges.forEach { $0.outputTranscript(at: time, fields: [:]) }
             }
             tracker.noteAssistantTranscript(at: seconds)
+            if (json["delta"] as? String ?? "").contains(where: \.isLetter) { unspokenAnswer = nil }
             appendTranscript(Agent.speakerID, json["delta"] as? String ?? "")
             if nudgedAt != nil, checkInHeardAt == nil { checkInHeardAt = seconds }
             // Pixie ends a finished answer with "Anything else?": the same as the idle check-in,
@@ -931,6 +936,10 @@ final class VoiceSessionController: ObservableObject {
             if nested == "response.completed" || nested == "response.failed" || nested == "response.incomplete",
                browserStepsRunning == 0 {
                 lookingUpSince = nil
+            }
+            if nested == "response.output_text.done",
+               let text = (json["event"] as? [String: Any])?["text"] as? String, text.contains(where: \.isLetter) {
+                unspokenAnswer = (text, uptimeSeconds(time))
             }
             if nested == "response.completed", phase == .live { status = "Live · speak now" }
             if nested == "response.completed", let tokens = Self.inputTokens(json) {
@@ -1391,6 +1400,11 @@ final class VoiceSessionController: ObservableObject {
 
     // MARK: - Probes (simulator: no one is talking)
 
+    nonisolated static func writtenRequestNote(_ text: String) -> String {
+        "The user just asked in writing: \"\(text)\" It is already being looked up, so don't delegate it "
+            + "again or greet them. Say only \"One moment\", then tell them the answer as soon as it arrives."
+    }
+
     private func runProbe(_ probe: Probe) {
         probeRun?.finish("superseded")
         let exchange = Exchange(source: "voice_probe:\(probe.rawValue)")
@@ -1420,6 +1434,9 @@ final class VoiceSessionController: ObservableObject {
                             "item": ["type": "message", "role": "user",
                                      "content": [["type": "input_text", "text": text]]]])
             provider?.send(["type": "response.create"])
+            // The text goes to the backend only. Without this gpt-live-1.2 didn't know anything
+            // was asked: it greeted the user, or never said the answer (2026-12-18).
+            provider?.sendCommentary(Self.writtenRequestNote(text))
             // The test prompt stands in for the user's words, so the saved chat (and a resumed
             // call) has it.
             appendTranscript("You", text)
@@ -1512,6 +1529,13 @@ final class VoiceSessionController: ObservableObject {
             return
         }
         guard let last = lastActivity else { return }
+        if let answer = unspokenAnswer, Self.answerOverdue(now: time, answeredAt: answer.at) {
+            unspokenAnswer = nil
+            lastActivity = time
+            log(String(format: "answer not spoken after %.0f ms: asking for it", (time - answer.at) * 1000))
+            provider?.sendCommentary("The lookup has finished but you haven't told the user. Say its answer now: \(answer.text)")
+            return
+        }
         let quiet = Self.quietSeconds(now: time, lobbyOrLookup: last, userWords: lastUserWordsAt)
         let idle = Self.idleSeconds
         guard idle > 0, !goodbyeHeard else { return }
@@ -1528,6 +1552,16 @@ final class VoiceSessionController: ObservableObject {
             provider?.sendCommentary("The user has been quiet for \(Int(idle)) seconds. "
                 + "Check in with one short question, such as \"Anything else?\"")
         }
+    }
+
+    /// A lookup's answer that Pixie hasn't started saying. gpt-live-1.2 sometimes stays silent
+    /// after a lookup; the idle check-in then asked "Anything else?" with the answer never
+    /// heard (2026-12-18).
+    private var unspokenAnswer: (text: String, at: Double)?
+    /// Answers normally start 0.7–1.5 s after the lookup's text is done.
+    nonisolated static let answerOverdueSeconds = 3.0
+    nonisolated static func answerOverdue(now: Double, answeredAt: Double) -> Bool {
+        now - answeredAt >= answerOverdueSeconds
     }
 
     /// What to show for a server error, or nil to only log it. Once the app has hung up,

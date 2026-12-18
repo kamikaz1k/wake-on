@@ -78,4 +78,12 @@ final class GoodbyeTests: XCTestCase {
         XCTAssertEqual(VoiceSessionController.maxLengthStep(elapsed: limit, warned: true), .end)
         XCTAssertEqual(VoiceSessionController.maxLengthStep(elapsed: limit, warned: false), .end)
     }
+
+    /// gpt-live-1.2 sometimes says nothing after a lookup (2026-12-18): the app asks for the
+    /// answer before the idle check-in would, but not while a normal answer is still on its way.
+    func testUnspokenAnswerIsAskedForBeforeTheCheckIn() {
+        XCTAssertFalse(VoiceSessionController.answerOverdue(now: 11.6, answeredAt: 10))
+        XCTAssertTrue(VoiceSessionController.answerOverdue(now: 13, answeredAt: 10))
+        XCTAssertLessThan(VoiceSessionController.answerOverdueSeconds, 5)
+    }
 }
