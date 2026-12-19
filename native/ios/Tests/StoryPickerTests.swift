@@ -72,6 +72,15 @@ final class StoryPickerTests: XCTestCase {
         XCTAssertEqual(picks(["day1", "day6"]), ["day2", "day3", "day4", "day5", "day7"])
     }
 
+    func testAPhotoTheUserChoseIsInTheBook() {
+        var photos = (1...8).map { photo("day\($0)", at(6, $0), look: 1 - Double($0) / 10) }
+        photos[7].utility = true
+        // Swapped out earlier, looks like a receipt, scores last: still the user's choice.
+        let month = StoryPicker.year(photos, now: at(12, 18), rejected: ["day2", "day8"], chosen: ["day8"], calendar: calendar)[5]
+        XCTAssertEqual(month.picks.map(\.id), ["day1", "day3", "day4", "day5", "day8"])
+        XCTAssertEqual(Set(month.candidates.map(\.id)).count, month.candidates.count)
+    }
+
     /// A month of 1,500 photos is ranked quickly enough to swap without a wait.
     func testABigMonthIsRankedQuickly() {
         let photos: [StoryPhoto] = (0..<1500).map { (i: Int) -> StoryPhoto in

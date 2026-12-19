@@ -20,10 +20,13 @@ final class StoryScanner: ObservableObject {
     /// Photos Pixie can see now; nil until the library has been read.
     private var visible: Set<String>?
     private var rejected: Set<String> = []
+    /// Photos the user picked themselves.
+    private var chosen: Set<String> = []
     private var task: Task<Void, Never>?
     private var restored = false
     private let cache: URL
     private let choices: URL
+    private let own: URL
 
     static let concurrent = 3
     /// Plenty for Vision, and usually on the phone even when originals are in iCloud.
@@ -35,8 +38,12 @@ final class StoryScanner: ObservableObject {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         cache = folder.appendingPathComponent("photos.plist")
         choices = folder.appendingPathComponent("choices.json")
+        own = folder.appendingPathComponent("chosen.json")
         if let data = try? Data(contentsOf: choices), let saved = try? JSONDecoder().decode(Set<String>.self, from: data) {
             rejected = saved
+        }
+        if let data = try? Data(contentsOf: own), let saved = try? JSONDecoder().decode(Set<String>.self, from: data) {
+            chosen = saved
         }
         // iOS may end the app while it's away: keep what's been found so far.
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -92,6 +99,7 @@ final class StoryScanner: ObservableObject {
     func swap(_ photo: StoryPhoto) -> StoryPhoto? {
         guard let m = months.firstIndex(where: { $0.candidates.contains { $0.id == photo.id } }) else { return nil }
         rejected.insert(photo.id)
+        chosen.remove(photo.id)
         saveChoices()
         let before = Set(months[m].picks.map(\.id))
         months[m].candidates.removeAll { $0.id == photo.id }
@@ -100,13 +108,35 @@ final class StoryScanner: ObservableObject {
         return new
     }
 
-    func undoSwaps() {
+    /// Puts a photo the user chose in the book, in place of `old` if given.
+    func use(_ photo: StoryPhoto, insteadOf old: StoryPhoto?) {
+        if let old {
+            rejected.insert(old.id)
+            chosen.remove(old.id)
+        }
+        rejected.remove(photo.id)
+        chosen.insert(photo.id)
+        saveChoices()
+        guard let m = months.firstIndex(where: { $0.contains(photo) }) else { return }
+        months[m] = StoryPicker.month(months[m].start, photos: all(in: months[m]), rejected: rejected, chosen: chosen)
+        VoiceSessionController.appLog("story_use replaced=\(old != nil)")
+    }
+
+    /// Every photo of the month that was looked at, oldest first.
+    func all(in month: StoryPicker.Month) -> [StoryPhoto] {
+        seen.filter { month.contains($0) }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+    }
+
+    private var seen: [StoryPhoto] { photos.values.filter { visible?.contains($0.id) ?? true } }
+
+    func undoChanges() {
         rejected = []
+        chosen = []
         saveChoices()
         pick()
     }
 
-    var hasSwaps: Bool { !rejected.isEmpty }
+    var hasChanges: Bool { !rejected.isEmpty || !chosen.isEmpty }
 
     private func scan() async {
         let access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
@@ -157,7 +187,7 @@ final class StoryScanner: ObservableObject {
             + "faces=\(photos.values.filter { $0.faces > 0 }.count) imageMs=\(Int(imageMs)) visionMs=\(Int(visionMs)) months=\(months.map { String($0.total) }.joined(separator: ","))")
     }
 
-    private func pick() { months = StoryPicker.year(photos.values.filter { visible?.contains($0.id) ?? true }, now: Date(), rejected: rejected) }
+    private func pick() { months = StoryPicker.year(seen, now: Date(), rejected: rejected, chosen: chosen) }
 
     private func savePhotos() {
         let encoder = PropertyListEncoder()
@@ -171,7 +201,9 @@ final class StoryScanner: ObservableObject {
     }
 
     private func saveChoices() {
-        try? JSONEncoder().encode(rejected).write(to: choices, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        for (ids, file) in [(rejected, choices), (chosen, own)] {
+            try? JSONEncoder().encode(ids).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
     }
 
     /// The camera roll's photos since `start`, without screenshots and small saved images. Hidden

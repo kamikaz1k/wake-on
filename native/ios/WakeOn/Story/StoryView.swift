@@ -2,10 +2,10 @@ import Photos
 import SwiftUI
 
 /// The storybook's first step: the year's photos, five a month, chosen on the phone. Tap one to
-/// see it larger or swap it. (The snow globe pages come next: docs/storybook.md.)
+/// see it larger, look through the rest of its month, and choose another. (The snow globe pages come next: docs/storybook.md.)
 struct StoryView: View {
     @ObservedObject private var scanner = StoryScanner.shared
-    @State private var selected: StoryPhoto?
+    @State private var selected: StorySelection?
 
     var body: some View {
         List {
@@ -46,7 +46,7 @@ struct StoryView: View {
             // Saved picks stay up while new photos are looked at.
             ForEach(scanner.months) { month in
                 Section {
-                    if month.picks.isEmpty {
+                    if month.picks.isEmpty, scanner.all(in: month).isEmpty {
                         Text("No photos").foregroundStyle(.secondary)
                     } else {
                         picks(month)
@@ -65,14 +65,12 @@ struct StoryView: View {
             if scanner.state == .ready {
                 Menu("More", systemImage: "ellipsis") {
                     Button("Look for New Photos", systemImage: "arrow.clockwise") { scanner.start() }
-                    Button("Undo All Swaps", systemImage: "arrow.uturn.backward") { scanner.undoSwaps() }
-                        .disabled(!scanner.hasSwaps)
+                    Button("Undo All Changes", systemImage: "arrow.uturn.backward") { scanner.undoChanges() }
+                        .disabled(!scanner.hasChanges)
                 }
             }
         }
-        .sheet(item: $selected) { photo in
-            StoryPhotoSheet(photo: photo)
-        }
+        .sheet(item: $selected) { StoryMonthSheet($0) }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = scanning }
         .onChange(of: scanning) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
@@ -87,7 +85,7 @@ struct StoryView: View {
     private func picks(_ month: StoryPicker.Month) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
             ForEach(month.picks) { photo in
-                Button { selected = photo } label: {
+                Button { selected = StorySelection(month: month, photo: photo) } label: {
                     Color.clear.aspectRatio(0.8, contentMode: .fit)
                         .overlay { StoryImage(id: photo.id, side: 300).scaledToFill() }
                         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -97,41 +95,151 @@ struct StoryView: View {
                 .accessibilityLabel("Photo from \(photo.date.formatted(date: .long, time: .omitted))")
                 .accessibilityIdentifier("story-photo")
             }
+            if month.picks.count < StoryPicker.perMonth, scanner.all(in: month).count > month.picks.count {
+                Button { selected = StorySelection(month: month, photo: nil) } label: {
+                    RoundedRectangle(cornerRadius: 8).fill(.quaternary).aspectRatio(0.8, contentMode: .fit)
+                        .overlay { Image(systemName: "plus").foregroundStyle(.secondary) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add a Photo")
+                .accessibilityIdentifier("story-add")
+            }
         }
         .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
     }
 }
 
-private struct StoryPhotoSheet: View {
-    @State var photo: StoryPhoto
+/// Which month to look through, and the pick it started from (nil: adding one).
+private struct StorySelection: Identifiable {
+    let month: StoryPicker.Month
+    let photo: StoryPhoto?
+    var id: String { photo?.id ?? "\(month.start)" }
+}
+
+/// Swipe through every photo of the month, or see them all as a grid, and put any in the book.
+private struct StoryMonthSheet: View {
+    let name: String
+    private let start: Date
+    private let photos: [StoryPhoto]
+    @ObservedObject private var scanner = StoryScanner.shared
+    /// The photo in view.
+    @State private var current: String?
+    /// The pick that "Use This Photo" takes the place of.
+    @State private var replacing: StoryPhoto?
+    @State private var grid: Bool
     @Environment(\.dismiss) private var dismiss
+
+    init(_ selection: StorySelection) {
+        start = selection.month.start
+        name = start.formatted(.dateTime.month(.wide))
+        photos = StoryScanner.shared.all(in: selection.month)
+        _current = State(initialValue: selection.photo?.id ?? photos.first?.id)
+        _replacing = State(initialValue: selection.photo)
+        _grid = State(initialValue: selection.photo == nil)
+    }
+
+    private var picks: [StoryPhoto] { scanner.months.first { $0.start == start }?.picks ?? [] }
+    private var photo: StoryPhoto? { photos.first { $0.id == current } }
+    private var inBook: Bool { picks.contains { $0.id == current } }
 
     var body: some View {
         NavigationStack {
-            StoryImage(id: photo.id, side: 1400, network: true)
-                .scaledToFit()
-                .id(photo.id)
-                .transition(.opacity)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle(photo.date.formatted(date: .long, time: .omitted))
+            pager
+                .navigationTitle(photo?.date.formatted(date: .long, time: .omitted) ?? name)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("All Photos from \(name)", systemImage: "square.grid.3x3") { grid = true }
+                            .accessibilityIdentifier("story-grid")
+                    }
                     ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                     ToolbarItem(placement: .bottomBar) {
-                        Button("Use a Different Photo", action: swap)
-                            .accessibilityIdentifier("story-swap")
+                        if inBook {
+                            Button("Suggest Another", action: suggest).accessibilityIdentifier("story-swap")
+                        } else {
+                            Button("Use This Photo", action: use).accessibilityIdentifier("story-use")
+                        }
                     }
                 }
+                .navigationDestination(isPresented: $grid) { gallery }
         }
     }
 
-    /// Shows the photo that came in, so it can be swapped again; closes when the month has no more.
-    private func swap() {
-        if let next = StoryScanner.shared.swap(photo) {
-            withAnimation { photo = next }
-        } else {
-            dismiss()
+    private var pager: some View {
+        VStack {
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 0) {
+                    ForEach(photos) { photo in
+                        StoryImage(id: photo.id, side: 1400, network: true, frees: true)
+                            .scaledToFit()
+                            .containerRelativeFrame([.horizontal, .vertical])
+                            .accessibilityLabel("Photo from \(photo.date.formatted(date: .long, time: .shortened))")
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $current)
+            .scrollIndicators(.hidden)
+            Label("In the Book", systemImage: "checkmark.circle.fill")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .opacity(inBook ? 1 : 0)
+                .accessibilityHidden(!inBook)
+                .padding(.bottom, 8)
         }
+    }
+
+    private var gallery: some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4), spacing: 2) {
+                    ForEach(photos) { photo in
+                        let picked = picks.contains { $0.id == photo.id }
+                        Button {
+                            current = photo.id
+                            grid = false
+                        } label: {
+                            Color.clear.aspectRatio(1, contentMode: .fit)
+                                .overlay { StoryImage(id: photo.id, side: 300, frees: true).scaledToFill() }
+                                .clipped()
+                                .overlay(alignment: .bottomTrailing) {
+                                    if picked {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, .tint)
+                                            .padding(5)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Photo from \(photo.date.formatted(date: .long, time: .shortened))" + (picked ? ", in the book" : ""))
+                        .accessibilityIdentifier("story-gallery-photo")
+                        .id(photo.id)
+                    }
+                }
+            }
+            .onAppear { scroll.scrollTo(current, anchor: .center) }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func use() {
+        guard let photo else { return }
+        // Already swapped out meanwhile: just add this one.
+        let old = replacing.flatMap { old in picks.first { $0.id == old.id } }
+        withAnimation { scanner.use(photo, insteadOf: old) }
+        replacing = photo
+    }
+
+    /// Shows the photo that came in, so it can be swapped again; closes when the month has no more.
+    private func suggest() {
+        guard let photo else { return }
+        guard let next = scanner.swap(photo) else { return dismiss() }
+        if replacing?.id == photo.id { replacing = next }
+        current = next.id
     }
 }
 
@@ -140,12 +248,15 @@ private struct StoryImage: View {
     let id: String
     let side: CGFloat
     var network = false
+    /// Lets go of the picture when it scrolls away: a month can have hundreds.
+    var frees = false
     @State private var image: UIImage?
 
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable() } else { Rectangle().fill(.quaternary) }
         }
+        .onDisappear { if frees { image = nil } }
         .task(id: id) {
             for await next in Self.images(id: id, side: side, network: network) { image = next }
         }

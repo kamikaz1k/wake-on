@@ -22,6 +22,22 @@ final class StoryScannerTests: XCTestCase {
         XCTAssertEqual(scanner.months.map(\.total).reduce(0, +), 7)
     }
 
+    func testAChosenPhotoTakesThePlaceOfAPickAndIsRemembered() async throws {
+        let folder = try folder()
+        let start = StoryPicker.months(endingAt: Date())[5]
+        let saved = (0..<9).map { StoryPhoto(id: "p\($0)", date: start.addingTimeInterval(Double($0) * 86_400), look: 1 - Double($0) / 10) }
+        try PropertyListEncoder().encode(saved).write(to: folder.appendingPathComponent("photos.plist"))
+        let scanner = StoryScanner(folder: folder)
+        await scanner.restore()
+        XCTAssertEqual(scanner.all(in: scanner.months[5]).count, 9)
+        scanner.use(saved[8], insteadOf: saved[1])
+        XCTAssertEqual(scanner.months[5].picks.map(\.id), ["p0", "p2", "p3", "p4", "p8"])
+        let again = StoryScanner(folder: folder)
+        await again.restore()
+        XCTAssertEqual(again.months, scanner.months)
+        XCTAssertEqual(again.swap(saved[8])?.id, "p5")
+    }
+
     func testNothingSavedWaitsForTheFirstScan() async throws {
         let scanner = StoryScanner(folder: try folder())
         await scanner.restore()

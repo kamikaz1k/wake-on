@@ -46,7 +46,9 @@ enum StoryPicker {
         var total: Int
         var id: Date { start }
         var picks: [StoryPhoto] { candidates.prefix(StoryPicker.perMonth).sorted { $0.date < $1.date } }
-        var hasSpare: Bool { candidates.count > StoryPicker.perMonth }
+        func contains(_ photo: StoryPhoto) -> Bool {
+            Calendar.current.isDate(photo.date, equalTo: start, toGranularity: .month)
+        }
     }
 
     /// The twelve months ending with the one `now` is in: in December, January to December.
@@ -55,13 +57,18 @@ enum StoryPicker {
         return (0..<12).reversed().map { calendar.date(byAdding: .month, value: -$0, to: this)! }
     }
 
-    /// `rejected`: photos the user swapped out.
-    static func year(_ photos: [StoryPhoto], now: Date, rejected: Set<String> = [], calendar: Calendar = .current) -> [Month] {
-        let byMonth = Dictionary(grouping: photos.filter { !$0.utility }) { calendar.dateInterval(of: .month, for: $0.date)!.start }
-        return months(endingAt: now, calendar: calendar).map { start in
-            let photos = byMonth[start] ?? []
-            return Month(start: start, candidates: ranked(photos, rejected: rejected), total: photos.count)
+    /// `rejected`: photos the user swapped out. `chosen`: photos the user picked themselves.
+    static func year(_ photos: [StoryPhoto], now: Date, rejected: Set<String> = [], chosen: Set<String> = [],
+                     calendar: Calendar = .current) -> [Month] {
+        let byMonth = Dictionary(grouping: photos) { calendar.dateInterval(of: .month, for: $0.date)!.start }
+        return months(endingAt: now, calendar: calendar).map {
+            month($0, photos: byMonth[$0] ?? [], rejected: rejected, chosen: chosen)
         }
+    }
+
+    static func month(_ start: Date, photos: [StoryPhoto], rejected: Set<String>, chosen: Set<String>) -> Month {
+        let photos = photos.filter { !$0.utility || chosen.contains($0.id) }
+        return Month(start: start, candidates: ranked(photos, rejected: rejected, chosen: chosen), total: photos.count)
     }
 
     /// Photos taken together: close in time, and in place when both know theirs.
@@ -81,7 +88,8 @@ enum StoryPicker {
     /// Best first: the best of every moment, then every moment's second best, and so on, leaving
     /// out near-duplicates of what's already chosen. Rejected photos are ranked too and taken out
     /// at the end, so a swap brings in the next in line and never the rejected photo's twin.
-    static func ranked(_ photos: [StoryPhoto], rejected: Set<String> = []) -> [StoryPhoto] {
+    /// What the user chose comes first, whatever its score.
+    static func ranked(_ photos: [StoryPhoto], rejected: Set<String> = [], chosen mine: Set<String> = []) -> [StoryPhoto] {
         var rounds: [[(photo: StoryPhoto, score: Double)]] = []
         for moment in moments(photos) {
             // Many photos of one thing means it mattered.
@@ -94,15 +102,15 @@ enum StoryPicker {
                 kept.append(photo)
             }
         }
-        var chosen: [StoryPhoto] = []
+        var chosen = photos.filter { mine.contains($0.id) }.sorted { $0.date < $1.date }
         let keep = keep + photos.filter { rejected.contains($0.id) }.count
         for next in rounds.flatMap({ $0.sorted { ($0.score, $1.photo.id) > ($1.score, $0.photo.id) } }) where chosen.count < keep {
             // The same shot can come back on another day (saved again, or the same view).
-            if !chosen.contains(where: { (distance($0.print, next.photo.print) ?? .infinity) < duplicateDistance }) {
+            if !mine.contains(next.photo.id), !chosen.contains(where: { (distance($0.print, next.photo.print) ?? .infinity) < duplicateDistance }) {
                 chosen.append(next.photo)
             }
         }
-        return chosen.filter { !rejected.contains($0.id) }
+        return chosen.filter { mine.contains($0.id) || !rejected.contains($0.id) }
     }
 
     static func isDuplicate(_ a: StoryPhoto, _ b: StoryPhoto) -> Bool {

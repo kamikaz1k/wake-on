@@ -20,8 +20,11 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
 1. **Photo scan (built).** `StoryScanner` reads the photo library, `StoryVision` looks at each
    photo on the phone, `StoryPicker` groups them into moments and picks five a month. Nothing is
    uploaded, and photos that exist only in iCloud are skipped rather than downloaded.
-2. **Who it's about.** Tap a few photos of the person; similar faces count for more. iOS doesn't
-   give apps the names in the People album, so this has to be learned from examples. Untested.
+   Tapping a pick swipes through every photo of its month, or shows them as a grid; any of them
+   can take its place, and the user's choices survive new scans.
+2. **Who it's about (skipped for now).** Scoring faces was enough to find the right person, since
+   most of the library is family (user, 2026-12-19). If needed later: iOS doesn't give apps the
+   names in the People album, so it would be learned from a few tapped examples.
 3. **One finished globe page**, then all twelve, the cover and the ending.
 4. **Words.** A line per month, typed by the user or written from their answers to Pixie's
    questions ("What was happening here?"). Only text goes to OpenAI: month, kind of place, what's in the
