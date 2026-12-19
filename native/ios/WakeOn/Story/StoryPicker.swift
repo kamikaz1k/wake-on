@@ -2,7 +2,8 @@ import Accelerate
 import Foundation
 
 /// One photo as the storybook sees it: what iOS already knows about it, and what Vision found on
-/// the phone. No picture data; that stays in the photo library.
+/// the phone. No picture data; that stays in the photo library. Saved between scans, which take
+/// long to redo: anything added here must be optional, or the saved photos can't be read.
 struct StoryPhoto: Codable, Equatable, Identifiable {
     /// The photo library's local identifier.
     var id: String

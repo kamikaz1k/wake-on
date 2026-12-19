@@ -1947,6 +1947,7 @@
 				<string>9E7797048777369D055A9B15</string>
 				<string>8F689865000D2D112E2DF22D</string>
 				<string>E74EC0462B4BDBA47A11F00C</string>
+				<string>F63F8367C6398439052AEC85</string>
 				<string>63CDF3A8F36B21C7BD7B9408</string>
 				<string>D20988A742E8A10B39F7CB23</string>
 				<string>5D951E7614C0C6E073261858</string>
@@ -2332,6 +2333,17 @@
 			<string>5FBF5422A42236CB15FFB899</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
+		</dict>
+		<key>816895DBDA58D5A4B989B081</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Tests/StoryScannerTests.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>824423B4466B91132C7B051F</key>
 		<dict>
@@ -3996,6 +4008,7 @@
 				<string>E83436608040907724B71654</string>
 				<string>548E5C94CE6D3460317BB2D5</string>
 				<string>11ABB74E3726B952DBED8DBC</string>
+				<string>816895DBDA58D5A4B989B081</string>
 				<string>2FB39F71DAD294447B28A350</string>
 				<string>D9C92472F248312173947DD4</string>
 				<string>52D89FA008323E37BA1BDF3D</string>
@@ -4633,6 +4646,13 @@
 		<dict>
 			<key>fileRef</key>
 			<string>A52E1E1026008ABCCF27FFB3</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>F63F8367C6398439052AEC85</key>
+		<dict>
+			<key>fileRef</key>
+			<string>816895DBDA58D5A4B989B081</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>

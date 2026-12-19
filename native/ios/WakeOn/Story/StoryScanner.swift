@@ -4,7 +4,8 @@ import UIKit
 
 /// Reads the last twelve months of the photo library and keeps what `StoryPicker` needs. Photos
 /// are looked at on the phone (`StoryVision`) and never uploaded. What was found is cached, so a
-/// second scan only looks at new or edited photos, and a scan that's stopped carries on.
+/// second scan only looks at new or edited photos, and a scan that's stopped carries on. Saved
+/// picks show at once (`open`); new photos are looked at behind them.
 @MainActor
 final class StoryScanner: ObservableObject {
     static let shared = StoryScanner()
@@ -16,8 +17,11 @@ final class StoryScanner: ObservableObject {
     /// Only some photos are shared with Pixie.
     @Published private(set) var limited = false
     private var photos: [String: StoryPhoto] = [:]
+    /// Photos Pixie can see now; nil until the library has been read.
+    private var visible: Set<String>?
     private var rejected: Set<String> = []
     private var task: Task<Void, Never>?
+    private var restored = false
     private let cache: URL
     private let choices: URL
 
@@ -31,20 +35,54 @@ final class StoryScanner: ObservableObject {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         cache = folder.appendingPathComponent("photos.plist")
         choices = folder.appendingPathComponent("choices.json")
-        if let data = try? Data(contentsOf: cache), let saved = try? PropertyListDecoder().decode([StoryPhoto].self, from: data) {
-            photos = Dictionary(saved.map { ($0.id, $0) }) { a, _ in a }
-        }
         if let data = try? Data(contentsOf: choices), let saved = try? JSONDecoder().decode(Set<String>.self, from: data) {
             rejected = saved
+        }
+        // iOS may end the app while it's away: keep what's been found so far.
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.task != nil, self?.restored == true { self?.savePhotos() } }
+        }
+    }
+
+    /// Shows the saved picks, then looks at what's new. Does nothing before the first scan.
+    func open() {
+        guard task == nil, state == .idle else { return }
+        task = Task {
+            await restore()
+            if state == .ready { await scan() }
+            task = nil
         }
     }
 
     func start() {
         guard task == nil else { return }
         task = Task {
+            await restore()
             await scan()
             task = nil
         }
+    }
+
+    /// Reads the last scan's findings and shows their picks.
+    func restore() async {
+        guard !restored else { return }
+        let cache = cache
+        let saved = await Task.detached(priority: .userInitiated) {
+            (try? Data(contentsOf: cache)).flatMap { try? PropertyListDecoder().decode([StoryPhoto].self, from: $0) } ?? []
+        }.value
+        restored = true
+        guard !saved.isEmpty else { return }
+        photos = Dictionary(saved.map { ($0.id, $0) }) { a, _ in a }
+        pick()
+        state = .ready
+        VoiceSessionController.appLog("story_restore photos=\(saved.count) swapped=\(rejected.count)")
+    }
+
+    /// Whether a photo has to be looked at (again). iOS also changes a photo's modification date
+    /// for a new favourite, album or place, which leaves the picture as it was.
+    nonisolated static func needsLook(_ saved: StoryPhoto?, modified: Date?, edited: @autoclosure () -> Bool) -> Bool {
+        guard let saved else { return true }
+        return saved.modified != modified && edited()
     }
 
     func stop() { task?.cancel() }
@@ -72,27 +110,42 @@ final class StoryScanner: ObservableObject {
 
     private func scan() async {
         let access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-        guard access == .authorized || access == .limited else { state = .denied; return }
+        guard access == .authorized || access == .limited else { months = []; state = .denied; return }
         limited = access == .limited
         let started = Date()
         let assets = Self.assets(since: StoryPicker.months(endingAt: started)[0])
         let ids = Set(assets.map(\.localIdentifier))
-        photos = photos.filter { ids.contains($0.key) }
-        let new = assets.filter { photos[$0.localIdentifier]?.modified != $0.modificationDate || photos[$0.localIdentifier] == nil }
-        var done = assets.count - new.count, unread = 0
-        state = .scanning(done: done, total: assets.count)
-        await withTaskGroup(of: StoryPhoto?.self) { group in
+        // Forget deleted photos, but not ones that are only out of sight for now.
+        if access == .authorized, !assets.isEmpty { photos = photos.filter { ids.contains($0.key) } }
+        visible = ids
+        var new: [PHAsset] = []
+        for asset in assets {
+            let id = asset.localIdentifier
+            if Self.needsLook(photos[id], modified: asset.modificationDate, edited: asset.hasAdjustments) {
+                new.append(asset)
+            } else {
+                photos[id]?.modified = asset.modificationDate
+                photos[id]?.favorite = asset.isFavorite
+                photos[id]?.latitude = asset.location?.coordinate.latitude
+                photos[id]?.longitude = asset.location?.coordinate.longitude
+            }
+        }
+        var done = assets.count - new.count, unread = 0, imageMs = 0.0, visionMs = 0.0
+        if !new.isEmpty { state = .scanning(done: done, total: assets.count) }
+        await withTaskGroup(of: Look.self) { group in
             var queue = new[...]
             func next() {
                 guard !Task.isCancelled, let asset = queue.popFirst() else { return }
                 group.addTask(priority: .userInitiated) { Self.look(at: asset) }
             }
             for _ in 0..<Self.concurrent { next() }
-            while let photo = await group.next() {
-                if let photo { photos[photo.id] = photo } else { unread += 1 }
+            while let look = await group.next() {
+                imageMs += look.imageMs
+                visionMs += look.visionMs
+                if let photo = look.photo { photos[photo.id] = photo } else { unread += 1 }
                 done += 1
                 if done % 5 == 0 { state = .scanning(done: done, total: assets.count) }
-                if done % 500 == 0 { savePhotos() }
+                if done % 200 == 0 { savePhotos() }
                 next()
             }
         }
@@ -101,10 +154,10 @@ final class StoryScanner: ObservableObject {
         state = .ready
         VoiceSessionController.appLog("story_scan photos=\(assets.count) looked=\(new.count) unread=\(unread) "
             + "ms=\(Int(Date().timeIntervalSince(started) * 1000)) utility=\(photos.values.filter(\.utility).count) "
-            + "faces=\(photos.values.filter { $0.faces > 0 }.count) months=\(months.map { String($0.total) }.joined(separator: ","))")
+            + "faces=\(photos.values.filter { $0.faces > 0 }.count) imageMs=\(Int(imageMs)) visionMs=\(Int(visionMs)) months=\(months.map { String($0.total) }.joined(separator: ","))")
     }
 
-    private func pick() { months = StoryPicker.year(Array(photos.values), now: Date(), rejected: rejected) }
+    private func pick() { months = StoryPicker.year(photos.values.filter { visible?.contains($0.id) ?? true }, now: Date(), rejected: rejected) }
 
     private func savePhotos() {
         let encoder = PropertyListEncoder()
@@ -138,15 +191,26 @@ final class StoryScanner: ObservableObject {
     }
 
     /// Nil when the phone has no copy to look at (it isn't fetched from iCloud).
-    private nonisolated static func look(at asset: PHAsset) -> StoryPhoto? {
+    private nonisolated static func look(at asset: PHAsset) -> Look {
         autoreleasepool {
-            guard let date = asset.creationDate, let image = localImage(asset) else { return nil }
+            let started = Date()
+            let image = localImage(asset)
+            let loaded = Date()
+            guard let date = asset.creationDate, let image else { return Look(imageMs: loaded.timeIntervalSince(started) * 1000) }
             let found = StoryVision.look(at: image)
-            return StoryPhoto(id: asset.localIdentifier, date: date, modified: asset.modificationDate,
+            let photo = StoryPhoto(id: asset.localIdentifier, date: date, modified: asset.modificationDate,
                               latitude: asset.location?.coordinate.latitude, longitude: asset.location?.coordinate.longitude,
                               favorite: asset.isFavorite, faces: found.faces, faceQuality: found.faceQuality,
                               look: found.look, utility: found.utility, pet: found.pet, print: found.print)
+            return Look(photo: photo, imageMs: loaded.timeIntervalSince(started) * 1000, visionMs: Date().timeIntervalSince(loaded) * 1000)
         }
+    }
+
+    /// One photo's findings, and how long getting the picture and looking at it took.
+    private struct Look {
+        var photo: StoryPhoto?
+        var imageMs = 0.0
+        var visionMs = 0.0
     }
 
     private nonisolated static func localImage(_ asset: PHAsset) -> CGImage? {

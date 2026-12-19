@@ -42,18 +42,19 @@ struct StoryView: View {
                         Text("\(Agent.name) can only see the photos you shared with it. Allow all photos in Settings › Apps › \(Agent.name) to use the whole year.")
                     }
                 }
-                ForEach(scanner.months) { month in
-                    Section {
-                        if month.picks.isEmpty {
-                            Text("No photos").foregroundStyle(.secondary)
-                        } else {
-                            picks(month)
-                        }
-                    } header: {
-                        Text(month.start.formatted(.dateTime.month(.wide).year()))
-                    } footer: {
-                        if !month.picks.isEmpty { Text("Picked from \(month.total)") }
+            }
+            // Saved picks stay up while new photos are looked at.
+            ForEach(scanner.months) { month in
+                Section {
+                    if month.picks.isEmpty {
+                        Text("No photos").foregroundStyle(.secondary)
+                    } else {
+                        picks(month)
                     }
+                } header: {
+                    Text(month.start.formatted(.dateTime.month(.wide).year()))
+                } footer: {
+                    if !month.picks.isEmpty { Text("Picked from \(month.total)") }
                 }
             }
         }
@@ -75,6 +76,7 @@ struct StoryView: View {
         .onAppear { UIApplication.shared.isIdleTimerDisabled = scanning }
         .onChange(of: scanning) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
+        .task { scanner.open() }
         #if DEBUG
         .task { if ProcessInfo.processInfo.arguments.contains("-story-scan") { scanner.start() } }
         #endif
