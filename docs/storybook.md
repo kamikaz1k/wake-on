@@ -25,16 +25,21 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
 2. **Who it's about (skipped for now).** Scoring faces was enough to find the right person, since
    most of the library is family (user, 2026-12-19). If needed later: iOS doesn't give apps the
    names in the People album, so it would be learned from a few tapped examples.
-3. **One finished globe page**, then all twelve, the cover and the ending.
-4. **Words.** A line per month, typed by the user or written from their answers to Pixie's
-   questions ("What was happening here?"). Only text goes to OpenAI: month, kind of place, what's in the
-   photo, and the answers.
-5. **Share.** The book is made into a video on the phone and handed to the iOS share sheet, so
-   the person it's for needs no app. Photos in it leave the phone only when the user shares it.
+3. **The book (built).** `StoryStage` places everything for any moment, and `StoryRenderer` draws it
+   with Metal (`StoryShaders.metal`), on screen and in the video alike: one winter scene under a
+   garland, the camera going from globe to globe. `StoryArt` crops photos round faces, cuts people
+   out (`VNGenerateForegroundInstanceMaskRequest`) and draws the evergreens. Tapping an ornament
+   puts that photo in the globe; tapping elsewhere or shaking the phone makes it snow. A more
+   realistic, ornate globe is being designed to replace the current one.
+4. **Words (built).** Every line can be edited; until then it uses `StoryWords.lines`, which claim
+   nothing about what happened. "Help Me Write" turns typed notes into a line with Apple's model on
+   the phone (`StoryWriter`); it's plain, and sometimes mixes up who did what.
+5. **Share (built).** `StoryFilm` writes a 1080x1920 H.264 video with "Silent Night" on a music box
+   (`StoryMusic`, synthesised; public domain), about 100 s for twelve months, for the share sheet.
 
 ## Typing to Pixie
 
-Needed for step 4, and useful anywhere talking isn't possible. Plan: a text chat that sends to
+Not built. Useful anywhere talking isn't possible. Plan: a text chat that sends to
 the lookup model directly, with the same tools, memory and chat history, instead of typing into a
 voice call. No microphone, no spoken reply, and no per-minute voice cost. The chat view already
 exists (`ChatUI`). Calls and text chats should be resumable as each other.

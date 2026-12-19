@@ -2,10 +2,11 @@ import Photos
 import SwiftUI
 
 /// The storybook's first step: the year's photos, five a month, chosen on the phone. Tap one to
-/// see it larger, look through the rest of its month, and choose another. (The snow globe pages come next: docs/storybook.md.)
+/// see it larger, look through the rest of its month, and choose another. Then open the book (`StoryBookView`).
 struct StoryView: View {
     @ObservedObject private var scanner = StoryScanner.shared
     @State private var selected: StorySelection?
+    @State private var reading = false
 
     var body: some View {
         List {
@@ -43,6 +44,12 @@ struct StoryView: View {
                     }
                 }
             }
+            if scanner.months.contains(where: { !$0.picks.isEmpty }) {
+                Section {
+                    Button("Open the Book", systemImage: "book") { reading = true }
+                        .accessibilityIdentifier("story-open")
+                }
+            }
             // Saved picks stay up while new photos are looked at.
             ForEach(scanner.months) { month in
                 Section {
@@ -71,6 +78,12 @@ struct StoryView: View {
             }
         }
         .sheet(item: $selected) { StoryMonthSheet($0) }
+        .fullScreenCover(isPresented: $reading) { StoryBookView(months: scanner.months) }
+        #if DEBUG
+        .onChange(of: scanner.state) { _, state in
+            if state == .ready, ProcessInfo.processInfo.arguments.contains("-story-page") { reading = true }
+        }
+        #endif
         .onAppear { UIApplication.shared.isIdleTimerDisabled = scanning }
         .onChange(of: scanning) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }

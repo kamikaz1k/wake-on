@@ -1,0 +1,86 @@
+import Foundation
+
+/// One month's page: its photos, the one in the globe first, and its line of story.
+struct StoryPage: Equatable {
+    /// 1…12.
+    var month: Int
+    var start: Date
+    var photos: [String]
+    var line: String
+    var main: String { photos[0] }
+    var name: String { Calendar.current.monthSymbols[month - 1] }
+}
+
+/// The finished book: a cover, a page for every month with photos, and a lit tree with a letter.
+struct StoryBook: Equatable {
+    var title: String
+    var dedication: String
+    var letter: String
+    var year: Int
+    var pages: [StoryPage]
+    /// Cover, months, ending.
+    var count: Int { pages.count + 2 }
+
+    init(months: [StoryPicker.Month], words: StoryWords) {
+        title = words.title
+        dedication = words.dedication
+        letter = words.letter
+        year = Calendar.current.component(.year, from: months.last?.start ?? Date())
+        pages = months.compactMap { month in
+            // Best first; what the user put in the globe comes before that.
+            let best = month.candidates.prefix(StoryPicker.perMonth).map(\.id)
+            guard let first = best.first else { return nil }
+            let key = StoryWords.key(month.start)
+            let main = words.mains[key].flatMap { best.contains($0) ? $0 : nil } ?? first
+            let number = Calendar.current.component(.month, from: month.start)
+            return StoryPage(month: number, start: month.start, photos: [main] + best.filter { $0 != main },
+                             line: words.lines[key] ?? StoryWords.lines[number - 1])
+        }
+    }
+}
+
+/// What the user wrote, and which photo they put in each globe. Anything not set uses the words
+/// below, written for a partner who is also a mother. They claim nothing about what happened.
+struct StoryWords: Codable, Equatable {
+    var title = "Our Year"
+    var dedication = "for my wife, and the best mom I know"
+    var letter = "Twelve months, and you were the best part of every one. Thank you for loving us the way you do.\nMerry Christmas, my love."
+    /// By `key`.
+    var lines: [String: String] = [:]
+    var mains: [String: String] = [:]
+
+    static let lines = [
+        "The year began quietly, with you beside me.",
+        "You make the coldest month the warmest one.",
+        "Little by little, the light came back. With you, it never really left.",
+        "Everything bloomed, and you most of all.",
+        "They call you Mom. I get to watch you be one.",
+        "Long evenings, loud laughter, and you.",
+        "Summer found us exactly where I wanted to be.",
+        "I’d live these golden days all over again.",
+        "New routines, same safe place: you.",
+        "The leaves let go. I never will.",
+        "So much to be thankful for. Most of it has your smile.",
+        "And here we are. Home is wherever you are.",
+    ]
+
+    static func key(_ month: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month], from: month)
+        return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+    }
+
+    private static var file: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("story", isDirectory: true).appendingPathComponent("words.json")
+    }
+
+    static func load(from file: URL? = nil) -> StoryWords {
+        (try? Data(contentsOf: file ?? Self.file)).flatMap { try? JSONDecoder().decode(StoryWords.self, from: $0) } ?? StoryWords()
+    }
+
+    func save(to file: URL? = nil) {
+        let file = file ?? Self.file
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(self).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+    }
+}

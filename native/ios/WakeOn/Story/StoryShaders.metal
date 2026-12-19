@@ -1,0 +1,221 @@
+#include <metal_stdlib>
+using namespace metal;
+
+// Draws the year storybook: every sprite `StoryStage` places, in order, on one quad each.
+// Colours are premultiplied, so light is added by leaving alpha at 0.
+
+struct StorySprite { float4 place, look, color, clip, extra; };
+
+struct StoryVertex {
+    float4 position [[position]];
+    float2 at;      // -1…1 across the sprite
+    float2 world;   // screen widths from the middle, y down
+    float4 look [[flat]];
+    float4 color [[flat]];
+    float4 clip [[flat]];
+    float4 extra [[flat]];
+    float2 size [[flat]];
+};
+
+vertex StoryVertex storyVertex(uint v [[vertex_id]], uint i [[instance_id]],
+                               const device StorySprite *sprites [[buffer(0)]], constant float &height [[buffer(1)]]) {
+    StorySprite s = sprites[i];
+    float2 corner = float2(v & 1 ? 1 : -1, v & 2 ? 1 : -1);
+    float2 p = corner * s.place.zw;
+    float c = cos(s.look.x), n = sin(s.look.x);
+    float2 world = s.place.xy + float2(p.x * c - p.y * n, p.x * n + p.y * c);
+    StoryVertex out;
+    out.position = float4(world.x * 2, -world.y * 2 / height, 0, 1);
+    out.at = corner; out.world = world;
+    out.look = s.look; out.color = s.color; out.clip = s.clip; out.extra = s.extra; out.size = s.place.zw;
+    return out;
+}
+
+static float hash1(float n) { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
+static float hash2(float2 p) { return fract(sin(dot(p, float2(127.1, 311.7))) * 43758.5453); }
+static float noise(float2 p) {
+    float2 i = floor(p), f = fract(p); f = f * f * (3 - 2 * f);
+    return mix(mix(hash2(i), hash2(i + float2(1, 0)), f.x), mix(hash2(i + float2(0, 1)), hash2(i + 1), f.x), f.y);
+}
+
+static float3 backdrop(float2 w, float4 top, float4 low, float4 extra) {
+    float cam = extra.x, t = extra.y, half_ = extra.z, ground = extra.w;
+    float v = saturate((w.y + half_) / (ground + half_));
+    float3 c = mix(top.rgb, low.rgb, pow(v, 1.7));
+    // Stars, fading towards the horizon.
+    float2 sp = float2(w.x + cam * 0.05, w.y) * 26, cell = floor(sp);
+    float h = hash2(cell);
+    if (h > 0.86) {
+        float d = length(fract(sp) - 0.3 - 0.4 * float2(hash2(cell + 7), hash2(cell + 13)));
+        c += (0.45 + 0.35 * sin(t * (0.6 + h) + h * 90)) * smoothstep(0.07, 0.0, d) * pow(1 - v, 0.8);
+    }
+    // Northern light, barely there.
+    float curtain = noise(float2((w.x + cam * 0.06) * 3 + t * 0.03, w.y * 0.8 - t * 0.02));
+    c += low.rgb * 0.22 * smoothstep(0.45, 0.95, curtain) * (1 - v) * smoothstep(0.0, 0.35, v);
+    // Pines on the hills, hazier further away.
+    for (int layer = 0; layer < 3; layer++) {
+        float L = layer, X = w.x + cam * (0.12 + 0.13 * L) + L * 3.7;
+        float ridge = 0.335 + 0.055 * L + 0.022 * sin(X * 3.1 + L * 2) + 0.012 * sin(X * 7.3);
+        float s = 0.062 + 0.026 * L, id = floor(X / s);
+        float cover = smoothstep(-0.004, 0.004, w.y - ridge);
+        for (int k = -1; k <= 1; k++) {
+            float n = id + k, tall = (0.075 + 0.085 * hash1(n + L * 31)) * (1 + 0.45 * L);
+            float x = X - (n + 0.5 + 0.3 * (hash1(n * 2.3 + L) - 0.5)) * s;
+            float d = w.y - (ridge - tall);
+            float edge = d * 0.24 * (0.72 + 0.42 * fract(d / tall * 4.5));
+            cover = max(cover, step(0, d) * smoothstep(0.004, -0.002, abs(x) - edge));
+        }
+        float3 pine = mix(low.rgb, top.rgb * 0.55, 0.30 + 0.24 * L);
+        c = mix(c, pine, cover);
+    }
+    // Out-of-focus lights.
+    for (int i = 0; i < 12; i++) {
+        float n = i, depth = 0.25 + 0.4 * hash1(n + 60);
+        float x = hash1(n) * 1.6 - cam * depth; x -= 1.6 * floor(x / 1.6); x -= 0.8;
+        float2 p = float2(x, mix(-half_ * 0.55, 0.42, hash1(n + 20)) + 0.012 * sin(t * 0.3 + n));
+        float r = 0.022 + 0.05 * hash1(n + 40), d = length(w - p);
+        float disc = smoothstep(r, r * 0.86, d) * (0.6 + 0.4 * smoothstep(r * 0.5, r, d));
+        float3 tint = i % 3 == 0 ? float3(1, 0.55, 0.42) : i % 3 == 1 ? float3(1, 0.8, 0.5) : float3(0.6, 0.76, 1);
+        c += tint * disc * (0.09 + 0.04 * sin(t * 0.7 + n * 2));
+    }
+    // The snow everything stands on.
+    float X = w.x + cam;
+    float g = ground + 0.013 * sin(X * 2.1) + 0.007 * sin(X * 5.3 + 1);
+    float below = w.y - g, snow = smoothstep(-0.002, 0.003, below);
+    below = max(below, 0.0); // exp() below overflowed high above the snow
+    float3 white = mix(float3(0.93, 0.96, 1.0), low.rgb + 0.35, 0.16);
+    float3 bank = mix(white, white * float3(0.80, 0.87, 0.97), saturate(below * 1.5));
+    bank += 0.035 * (noise(float2(X, w.y) * float2(9, 26)) - 0.5) + 0.05 * exp(-below * 60);
+    float2 gp = float2(X, w.y) * 120; float gh = hash2(floor(gp));
+    if (gh > 0.985) bank += 0.5 * smoothstep(0.4, 0.0, length(fract(gp) - 0.5)) * pow(0.5 + 0.5 * sin(t * 2 + gh * 900), 4.0);
+    return mix(c, bank, snow);
+}
+
+// Glass over a ball: a bright rim, a window's reflection, and the far side's faint glow.
+static float4 glass(float2 p, float r2, float3 tint) {
+    float z = sqrt(max(0.0, 1 - r2)), rim = pow(1 - z, 2.6);
+    float4 c = float4(mix(tint + 0.25, float3(1), 0.5) * rim * 0.62, rim * 0.22);
+    // A window, curved by the ball, top left.
+    float2 q = p - float2(-0.46, -0.50); float a = 0.72;
+    q = float2(q.x * cos(a) + q.y * sin(a), -q.x * sin(a) + q.y * cos(a));
+    q.y += q.x * q.x * 0.9;
+    float window = smoothstep(0.27, 0.20, abs(q.x)) * smoothstep(0.085, 0.045, abs(q.y)) * (1 - 0.55 * smoothstep(0.012, 0.004, abs(q.x - 0.02)));
+    c.rgb += window * 0.46;
+    float2 b = p - float2(0.50, 0.56);
+    c.rgb += 0.16 * exp(-dot(b, b) * 26) + 0.55 * exp(-dot(p - float2(-0.62, -0.22), p - float2(-0.62, -0.22)) * 600);
+    return c;
+}
+
+static float3 photo(texture2d<float> tex, float2 p, float4 extra) {
+    constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    // Seen through a ball of water: larger in the middle, squeezed at the edge.
+    float2 q = p * (0.84 + 0.16 * dot(p, p)) * extra.z + extra.xy;
+    return tex.sample(s, q * 0.5 + 0.5).rgb;
+}
+
+fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex [[texture(0)]]) {
+    constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_zero);
+    float2 p = in.at; int kind = int(in.look.y + 0.5); float alpha = in.look.z, param = in.look.w;
+    float4 c = float4(0); float r2 = dot(p, p), d = sqrt(r2), aa = max(fwidth(d), 1e-4);
+    if (in.clip.z > 0 && kind != 0) alpha *= smoothstep(0.0, 0.006, in.clip.z - length(in.world - in.clip.xy));
+
+    switch (kind) {
+    case 0: return float4(backdrop(in.world, in.color, in.clip, in.extra), 1);
+    case 1: { // inside a globe
+        float inside = smoothstep(1.0, 1.0 - aa * 1.5, d);
+        float3 empty = mix(in.color.rgb * 0.55, in.color.rgb * 1.15, saturate(0.5 + p.y * 0.6));
+        float3 col = param > 0 ? mix(empty, photo(tex, p, in.extra), param) : empty;
+        col *= 1 - 0.50 * smoothstep(0.62, 1.0, d);
+        c = float4(col, 1) * inside; break;
+    }
+    case 2: { // people, cut out of paper
+        float2 q = p * (0.84 + 0.16 * r2) * in.extra.z + in.extra.xy;
+        float2 uv = q * 0.5 + 0.5;
+        float shade = tex.sample(smooth, uv - float2(0.010, 0.013), level(2)).a * 0.38;
+        float4 person = tex.sample(smooth, uv);
+        c = person + float4(0, 0, 0, shade) * (1 - person.a);
+        c *= smoothstep(1.0, 1.0 - aa * 1.5, d);
+        c.rgb *= 1 - 0.4 * smoothstep(0.7, 1.0, d); break;
+    }
+    case 3: { // snow lying in the globe
+        float top = 0.70 + 0.045 * sin(p.x * 3.1 + param) + 0.02 * sin(p.x * 8 + param * 2) + 0.10 * p.x * p.x;
+        float a = smoothstep(0.0, 0.016, p.y - top) * smoothstep(1.0, 1.0 - aa * 1.5, d);
+        float3 col = in.color.rgb * mix(1.0, 0.74, saturate((p.y - top) * 2.4)) * (0.97 + 0.06 * noise(p * 40));
+        col *= 1 - 0.30 * smoothstep(0.75, 1.0, d);
+        c = float4(col, 1) * a; break;
+    }
+    case 4: { // the glass
+        float2 q = p * 1.06; float q2 = dot(q, q), e = sqrt(q2);
+        float w = fwidth(e);
+        if (e < 1) c = glass(q, q2, in.color.rgb) * smoothstep(1.0, 1.0 - w * 2, e);
+        // The garland's lights in the top of the glass.
+        for (int i = 0; i < 7; i++) {
+            float a = -2.45 + 0.29 * i; float2 b = q - 0.90 * float2(cos(a), sin(a));
+            c.rgb += float3(1, 0.74, 0.42) * 0.42 * exp(-dot(b, b) * 900) * (0.7 + 0.3 * sin(param * 1.3 + i * 2.0)) * step(e, 1.0);
+        }
+        c.rgb += (in.color.rgb + 0.3) * 0.22 * smoothstep(0.06, 0.0, abs(e - 1.0)) * step(1.0, e); break;
+    }
+    case 5: { // turned wood with brass rings
+        float y = p.y, w = mix(0.80, 1.0, smoothstep(-1.0, 1.0, y)) - 0.06 * smoothstep(0.16, 0.0, abs(y + 0.55));
+        float x = p.x / w, bow = 0.10 * (1 - x * x);
+        float a = smoothstep(1.0, 1.0 - fwidth(x) * 2, abs(x)) * smoothstep(0.90 + bow, 0.86 + bow, y) * smoothstep(-1.0, -0.96, y);
+        float round = sqrt(max(0.0, 1 - x * x));
+        float grain = noise(float2(x * 5, y * 26)) * 0.5 + noise(float2(x * 14, y * 70)) * 0.25;
+        float3 wood = in.color.rgb * (0.55 + 0.85 * round) * (0.78 + 0.5 * grain);
+        wood += float3(1, 0.8, 0.6) * 0.20 * exp(-pow((x + 0.42) * 5, 2.0));
+        float yb = y - bow;
+        float ring = max(smoothstep(0.09, 0.07, abs(yb + 0.72)), smoothstep(0.075, 0.055, abs(yb - 0.70)));
+        float3 brass = mix(float3(0.42, 0.26, 0.09), float3(1.0, 0.86, 0.52), pow(round, 1.5) * 0.65 + 0.5 * exp(-pow((x + 0.42) * 6, 2.0)));
+        c = float4(mix(wood, brass, ring), 1) * a; break;
+    }
+    case 6: { // a photo in a glass bauble
+        float2 q = p * 1.35; float q2 = dot(q, q), e = sqrt(q2), w = fwidth(e);
+        float3 gold = mix(float3(0.50, 0.31, 0.10), float3(1.0, 0.87, 0.55), saturate(0.55 - q.x * 2.6));
+        float2 k = q - float2(0, -1.06);
+        float cap = smoothstep(0.17, 0.155, abs(k.x)) * smoothstep(0.115, 0.10, abs(k.y));
+        float loop = smoothstep(0.028, 0.014, abs(length(q - float2(0, -1.23)) - 0.065));
+        c = float4(gold * (0.85 + 0.15 * sin(q.x * 70)), 1) * max(cap, loop);
+        float3 col = param > 0 ? mix(float3(0.62, 0.16, 0.15), photo(tex, q, float4(0, 0, 0.97, 0)), param) : float3(0.62, 0.16, 0.15);
+        col *= 1 - 0.52 * smoothstep(0.6, 1.0, e);
+        float4 shine = glass(q, q2, float3(1, 0.78, 0.5));
+        float4 ball = float4(col * (1 - shine.a) + shine.rgb, 1) * smoothstep(1.0, 1.0 - w * 1.5, e);
+        c = ball + c * (1 - ball.a);
+        c.rgb *= in.color.rgb; break;
+    }
+    case 7: c = tex.sample(smooth, p * 0.5 + 0.5); break;
+    case 8: { // a light
+        float g = exp(-r2 * 7) * 0.42 + exp(-r2 * 60) * 0.75, edge = saturate(1 - r2);
+        c = float4(in.color.rgb * g * edge + float3(1) * exp(-r2 * 190) * 0.8, 0); break;
+    }
+    case 9: c = float4(in.color.rgb, 1) * smoothstep(1.0, 0.25, d) * 0.95; break;
+    case 10: { // a heart
+        float2 q = float2(abs(p.x), -p.y * 1.05 + 0.10) * 1.15;
+        float e = q.x * q.x + pow(q.y - 0.62 * sqrt(q.x), 2.0) - 0.62;
+        c = float4(in.color.rgb * (1.05 - 0.25 * p.y), 1) * smoothstep(0.06, -0.06, e); break;
+    }
+    case 11: { // a petal
+        float2 q = float2(p.x / 0.55, p.y); float e = length(float2(q.x * (1.1 + 0.5 * p.y), q.y));
+        c = float4(in.color.rgb * (0.86 + 0.2 * smoothstep(0.4, 0.0, abs(p.x))), 1) * smoothstep(0.95, 0.80, e); break;
+    }
+    case 12: { // a leaf
+        float w = 0.52 * (1 - p.y * p.y) * (0.86 + 0.14 * cos(p.y * 22)), e = abs(p.x) - w;
+        float vein = smoothstep(0.05, 0.015, min(abs(p.x), abs(abs(p.x) - 0.35 * fract(p.y * 3)) + 0.02));
+        float stem = smoothstep(0.05, 0.03, abs(p.x)) * step(0.7, p.y);
+        c = float4(in.color.rgb * (1.05 - 0.28 * vein - 0.12 * step(0, p.x)), 1) * max(smoothstep(0.04, -0.04, e), stem); break;
+    }
+    case 13: c = float4(in.color.rgb, 1) * smoothstep(1.0, 0.2, abs(p.x)) * 0.8; break;
+    case 14: { // the star on the tree
+        float a = atan2(p.x, -p.y), f = abs(fract(a / 6.28319 * 5 + 0.5) - 0.5) * 2;
+        float edge = mix(0.92, 0.40, 1 - pow(1 - f, 0.9)), facet = fract(a / 6.28319 * 5 + 0.5) < 0.5 ? 1.0 : 0.72;
+        float3 col = in.color.rgb * facet * (0.55 + 0.55 * param) + 0.35 * param * exp(-r2 * 6);
+        c = float4(col, 1) * smoothstep(0.0, aa * 2, edge - d); break;
+    }
+    case 15: c = float4(in.color.rgb, 1) * 0.6 * pow(saturate(1 - d), 1.4); break;
+    case 16: { // snow heaped against something
+        float top = -0.55 + 0.9 * p.x * p.x + 0.12 * sin(p.x * 7);
+        float a = smoothstep(0.0, 0.35, p.y - top) * smoothstep(1.0, 0.55, abs(p.x)) * smoothstep(1.0, 0.1, p.y);
+        c = float4(in.color.rgb * (1.03 - 0.05 * p.y), 1) * a; break;
+    }
+    }
+    return c * alpha;
+}

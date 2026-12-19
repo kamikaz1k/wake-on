@@ -112,6 +112,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>08724C13F03121C0CBB68E14</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryStage.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>09A0940C677EA0C8B080F30E</key>
 		<dict>
 			<key>fileRef</key>
@@ -294,6 +305,13 @@
 			<string>Resources/VisualizerSamples/viz-a1.wav</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
+		</dict>
+		<key>107DBD564D843AA202C0D4D4</key>
+		<dict>
+			<key>fileRef</key>
+			<string>6677A4AFA1D21BEB31CCCE1E</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>10D11E1B9E953A0684D62BCD</key>
 		<dict>
@@ -749,6 +767,13 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>2E0FAB8CB86ABE8CFC909B28</key>
+		<dict>
+			<key>fileRef</key>
+			<string>FB1C8A9CAA1879DACA64C843</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>2E25DF7EB50C6B90D3C76346</key>
 		<dict>
 			<key>fileRef</key>
@@ -951,6 +976,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>3BC028DCA2A8081B558F3D18</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryMusic.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>3C25795FAF8E71C5399FC534</key>
 		<dict>
 			<key>isa</key>
@@ -961,6 +997,13 @@
 			<string>WakeOn/SpotifyPlayer.swift</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
+		</dict>
+		<key>3D3E324634EBE262E787B9C6</key>
+		<dict>
+			<key>fileRef</key>
+			<string>8BD6105A1DB1A184E393847C</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>3DAC6327C1B1DA5F484DBFC3</key>
 		<dict>
@@ -986,6 +1029,13 @@
 					<string>RemoveHeadersOnCopy</string>
 				</array>
 			</dict>
+		</dict>
+		<key>3E3BA28A35EB1C6915304584</key>
+		<dict>
+			<key>fileRef</key>
+			<string>3BC028DCA2A8081B558F3D18</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>3ECE466EA18A3C06FE668FD7</key>
 		<dict>
@@ -1040,6 +1090,13 @@
 			<string>WakeOn/ListeningActivityController.swift</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
+		</dict>
+		<key>427E2B07339E51885FA1F570</key>
+		<dict>
+			<key>fileRef</key>
+			<string>08724C13F03121C0CBB68E14</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>43916129615D067FEEB4464D</key>
 		<dict>
@@ -1104,6 +1161,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>45570A7FE4BAE002DD2799F2</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryWriter.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>45FBC71F82C2FF1ED81B0E8F</key>
 		<dict>
 			<key>fileRef</key>
@@ -1135,6 +1203,17 @@
 			<string>sourcecode.swift</string>
 			<key>path</key>
 			<string>WakeOn/Visualizer/SampleConversationPlayer.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>486BC70399169D10E227032C</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Tests/StoryBookTests.swift</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
@@ -1258,6 +1337,13 @@
 		<dict>
 			<key>fileRef</key>
 			<string>2612BC79CCEF42CABF176070</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>50418EF1F73AEDA7A944BDAE</key>
+		<dict>
+			<key>fileRef</key>
+			<string>E21B8F349648AC6D8628D9E3</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
@@ -1625,6 +1711,17 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>5FA3C04CE2DBED04CBD3EB87</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryBook.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>5FBF5422A42236CB15FFB899</key>
 		<dict>
 			<key>isa</key>
@@ -1817,6 +1914,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>6677A4AFA1D21BEB31CCCE1E</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryRenderer.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>66968D52B5FC93FDB4C50806</key>
 		<dict>
 			<key>fileRef</key>
@@ -1946,6 +2054,7 @@
 				<string>923E56ABEC4022D54E7A5068</string>
 				<string>9E7797048777369D055A9B15</string>
 				<string>8F689865000D2D112E2DF22D</string>
+				<string>72F0031FEAA06736A9B24FF8</string>
 				<string>E74EC0462B4BDBA47A11F00C</string>
 				<string>F63F8367C6398439052AEC85</string>
 				<string>63CDF3A8F36B21C7BD7B9408</string>
@@ -2061,6 +2170,13 @@
 		<dict>
 			<key>fileRef</key>
 			<string>2AF6822A22309BCFC6B9C0EF</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>72F0031FEAA06736A9B24FF8</key>
+		<dict>
+			<key>fileRef</key>
+			<string>486BC70399169D10E227032C</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
@@ -2605,6 +2721,13 @@
 			<key>name</key>
 			<string>Debug</string>
 		</dict>
+		<key>89FB9E4EFB6B662965380300</key>
+		<dict>
+			<key>fileRef</key>
+			<string>45570A7FE4BAE002DD2799F2</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>8ADF20D54F8C9CC9306C3F70</key>
 		<dict>
 			<key>isa</key>
@@ -2618,6 +2741,17 @@
 			<string>FA3366121A5DEA92723FCBB5</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
+		</dict>
+		<key>8BD6105A1DB1A184E393847C</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.metal</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryShaders.metal</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>8CED41873DA1500FA1E3E1C0</key>
 		<dict>
@@ -2848,6 +2982,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>97261B9188E0DEB3E9B615E8</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryFilm.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>974A0EA00198B041C4400749</key>
 		<dict>
 			<key>isa</key>
@@ -2916,6 +3061,13 @@
 		<dict>
 			<key>fileRef</key>
 			<string>7EB96735C070336980330FA2</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>9AD72DA4D325A14C30C9AD5B</key>
+		<dict>
+			<key>fileRef</key>
+			<string>5FA3C04CE2DBED04CBD3EB87</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
@@ -3363,10 +3515,18 @@
 				<string>721F8C808C9C23F288872883</string>
 				<string>D1659F995F92D85D2ED65EAA</string>
 				<string>A735366E67E1349A675D19BE</string>
+				<string>50418EF1F73AEDA7A944BDAE</string>
+				<string>9AD72DA4D325A14C30C9AD5B</string>
+				<string>2E0FAB8CB86ABE8CFC909B28</string>
+				<string>DCC7FBEB793189C48F9BDFC9</string>
+				<string>3E3BA28A35EB1C6915304584</string>
 				<string>B1AAB898A32B62533E5EC7A1</string>
+				<string>107DBD564D843AA202C0D4D4</string>
 				<string>6F18B041784D58E1A6B228DE</string>
+				<string>427E2B07339E51885FA1F570</string>
 				<string>ED99ADF2A0D125BFE54A32EF</string>
 				<string>97796C09FF158D513ADA61DF</string>
+				<string>89FB9E4EFB6B662965380300</string>
 				<string>2A360B901BD7C9951074CD18</string>
 				<string>361EC56B4A9F4322EBD03533</string>
 				<string>CBCE4EB1504CF9531CE9487A</string>
@@ -3385,6 +3545,7 @@
 				<string>2F254AB562BEFDB66262B1D5</string>
 				<string>FE82596C30E6156A4365613D</string>
 				<string>85F55C2A13036BE8C516E159</string>
+				<string>3D3E324634EBE262E787B9C6</string>
 				<string>7C5A1951B4BEF1420051F995</string>
 				<string>02B8460E42E4448671024FA7</string>
 				<string>3B8E250EBF1A2DB5C7F29222</string>
@@ -3945,10 +4106,18 @@
 				<string>575846E2B09043144E94BA3A</string>
 				<string>3C25795FAF8E71C5399FC534</string>
 				<string>44B03283B94CFD4EFE847D7E</string>
+				<string>E21B8F349648AC6D8628D9E3</string>
+				<string>5FA3C04CE2DBED04CBD3EB87</string>
+				<string>FB1C8A9CAA1879DACA64C843</string>
+				<string>97261B9188E0DEB3E9B615E8</string>
+				<string>3BC028DCA2A8081B558F3D18</string>
 				<string>17F0C99320C5272A247805FA</string>
+				<string>6677A4AFA1D21BEB31CCCE1E</string>
 				<string>82778DD0335590E0FFB7FE92</string>
+				<string>08724C13F03121C0CBB68E14</string>
 				<string>4B50FE05833B5240EA5ED06B</string>
 				<string>3DAC6327C1B1DA5F484DBFC3</string>
+				<string>45570A7FE4BAE002DD2799F2</string>
 				<string>D901E739FA33909C40A270E5</string>
 				<string>74C27909CC78C96A75405A89</string>
 				<string>1DB2A30CD6A0F3B1E3409251</string>
@@ -3967,6 +4136,7 @@
 				<string>43916129615D067FEEB4464D</string>
 				<string>974A0EA00198B041C4400749</string>
 				<string>0EDABCDB214C009CA4F06669</string>
+				<string>8BD6105A1DB1A184E393847C</string>
 				<string>E31B5919A1444094040D0A2C</string>
 				<string>E30CA39BBEB87865BF86F028</string>
 				<string>38534BB08E9D76D11C587E49</string>
@@ -4007,6 +4177,7 @@
 				<string>23E37AFC95566DEAD09FBB7F</string>
 				<string>E83436608040907724B71654</string>
 				<string>548E5C94CE6D3460317BB2D5</string>
+				<string>486BC70399169D10E227032C</string>
 				<string>11ABB74E3726B952DBED8DBC</string>
 				<string>816895DBDA58D5A4B989B081</string>
 				<string>2FB39F71DAD294447B28A350</string>
@@ -4079,6 +4250,13 @@
 			<string>Resources/VisualizerSamples/viz-u1.wav</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
+		</dict>
+		<key>DCC7FBEB793189C48F9BDFC9</key>
+		<dict>
+			<key>fileRef</key>
+			<string>97261B9188E0DEB3E9B615E8</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>DCD552CBB45C57B95F77C5BD</key>
 		<dict>
@@ -4246,6 +4424,17 @@
 			<string>D51DBCE476B3A9F6D9C63988</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
+		</dict>
+		<key>E21B8F349648AC6D8628D9E3</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryArt.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>E30CA39BBEB87865BF86F028</key>
 		<dict>
@@ -4716,6 +4905,17 @@
 			<string>E131C259A818D1A0E21BDDCC</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
+		</dict>
+		<key>FB1C8A9CAA1879DACA64C843</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryBookView.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>FB9F4FD9552779739A9F2E45</key>
 		<dict>

@@ -1,0 +1,359 @@
+import AVKit
+import CoreMotion
+import MetalKit
+import SwiftUI
+
+/// The finished book, full screen. Swipe to walk along it, tap an ornament to put it in the
+/// globe, shake the phone to make it snow, change the words, and share it as a video.
+struct StoryBookView: View {
+    let months: [StoryPicker.Month]
+    @State private var words = StoryWords.load()
+    @State private var player = StoryPlayer()
+    @State private var editing = false
+    @State private var filming = false
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var book: StoryBook { StoryBook(months: months, words: words) }
+
+    var body: some View {
+        NavigationStack {
+            GeometryReader { proxy in
+                StoryMetalView(player: player, paused: scenePhase != .active || filming || editing, still: reduceMotion)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 8)
+                        .onChanged { player.drag($0.translation.width / proxy.size.width) }
+                        .onEnded { player.release($0.predictedEndTranslation.width / proxy.size.width) })
+                    .simultaneousGesture(SpatialTapGesture().onEnded { tap($0.location, in: proxy.size) })
+            }
+            .ignoresSafeArea()
+            .accessibilityElement()
+            .accessibilityLabel(player.description)
+            .accessibilityAdjustableAction { player.turn($0 == .increment ? 1 : -1) }
+            .accessibilityIdentifier("story-book")
+            .toolbar {
+                // On the snow, clear of the garland.
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("story-close")
+                    Spacer()
+                    Button("Change the Words", systemImage: "pencil") { editing = true }.accessibilityIdentifier("story-words")
+                    Button("Share as a Video", systemImage: "square.and.arrow.up") { filming = true }.accessibilityIdentifier("story-share")
+                }
+            }
+            .toolbarBackground(.hidden, for: .bottomBar)
+            .toolbarColorScheme(.light, for: .bottomBar)
+            .toolbar(.hidden, for: .navigationBar)
+            .statusBarHidden()
+        }
+        .task {
+            await player.open(book)
+            #if DEBUG
+            // `-story-film`: make the video straight away.
+            if ProcessInfo.processInfo.arguments.contains("-story-film") { filming = true }
+            #endif
+        }
+        .onChange(of: words) {
+            words.save()
+            player.change(to: book)
+        }
+        .onAppear { player.watchForShakes(true) }
+        .onDisappear { player.watchForShakes(false) }
+        .sheet(isPresented: $editing) { StoryWordsView(words: $words, book: book) }
+        .sheet(isPresented: $filming) { if let renderer = player.renderer { StoryFilmSheet(book: book, renderer: renderer) } }
+        .sensoryFeedback(.impact(weight: .light), trigger: player.page)
+    }
+
+    private func tap(_ point: CGPoint, in size: CGSize) {
+        guard let (page, photo) = player.ornament(at: point, in: size) else { return player.shake() }
+        words.mains[StoryWords.key(page.start)] = photo
+        player.shake()
+    }
+}
+
+/// Where the reader is in the book, and how shaken it is.
+@MainActor
+@Observable
+final class StoryPlayer {
+    @ObservationIgnored let renderer = StoryRenderer()
+    @ObservationIgnored private var book: StoryBook?
+    @ObservationIgnored private(set) var position = 0.0
+    @ObservationIgnored private var stir = 0.0
+    @ObservationIgnored private var grabbed: Double?
+    @ObservationIgnored private var last: Double?
+    @ObservationIgnored private var endSince: Double?
+    @ObservationIgnored private let motion = CMMotionManager()
+    @ObservationIgnored private var loading: Task<Void, Never>?
+    private(set) var page = 0
+
+    var description: String {
+        guard let book else { return "Storybook" }
+        if page == 0 { return "\(book.title), \(book.dedication)" }
+        if page == book.count - 1 { return book.letter }
+        return "\(book.pages[page - 1].name). \(book.pages[page - 1].line)"
+    }
+
+    func open(_ book: StoryBook) async {
+        self.book = book
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-story-page"), i + 1 < args.count, let n = Int(args[i + 1]) { page = min(max(n, 0), book.count - 1); position = Double(page) }
+        #endif
+        await renderer?.prepare(book)
+    }
+
+    func change(to book: StoryBook) {
+        self.book = book
+        renderer?.words(book)
+        loading?.cancel()
+        loading = Task { await renderer?.prepare(book) }
+    }
+
+    func drag(_ share: Double) {
+        guard let book else { return }
+        if grabbed == nil { grabbed = position }
+        let wanted = (grabbed ?? 0) - share / StoryStage.spacing, end = Double(book.count - 1)
+        // Gives a little past the ends.
+        position = wanted < 0 ? wanted * 0.3 : wanted > end ? end + (wanted - end) * 0.3 : wanted
+    }
+
+    func release(_ share: Double) {
+        guard let book, let from = grabbed else { return }
+        grabbed = nil
+        let step = share < -0.3 ? 1.0 : share > 0.3 ? -1.0 : 0
+        page = Int(min(max(from.rounded() + step, 0), Double(book.count - 1)))
+    }
+
+    func turn(_ step: Int) {
+        guard let book else { return }
+        page = min(max(page + step, 0), book.count - 1)
+    }
+
+    func shake() { stir = 1 }
+
+    func watchForShakes(_ on: Bool) {
+        guard on, motion.isDeviceMotionAvailable else { return motion.stopDeviceMotionUpdates() }
+        motion.deviceMotionUpdateInterval = 1.0 / 20
+        motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
+            guard let a = data?.userAcceleration else { return }
+            let force = (a.x * a.x + a.y * a.y + a.z * a.z).squareRoot()
+            if force > 0.9 { MainActor.assumeIsolated { self?.stir = 1 } }
+        }
+    }
+
+    func ornament(at point: CGPoint, in size: CGSize) -> (StoryPage, String)? {
+        guard let book, page > 0, page < book.count - 1 else { return nil }
+        let stage = StoryStage(book: book, height: size.height / size.width), shown = book.pages[page - 1]
+        let x = point.x / size.width - 0.5, y = (point.y - size.height / 2) / size.width
+        return stage.ornaments(of: shown, t: last ?? 0).first { hypot($0.x - x, $0.y - y) < $0.r * 1.15 }.map { (shown, $0.photo) }
+    }
+
+    /// `still` (Reduce Motion): nothing falls or sways, and pages change at once.
+    func draws(now: Double, height: Double, still: Bool) -> [StoryDraw]? {
+        guard let book, let renderer else { return nil }
+        let dt = min(max(now - (last ?? now), 0), 0.1), before = position
+        last = still ? 0 : now
+        if grabbed == nil { position += (Double(page) - position) * (still ? 1 : 1 - exp(-dt * 4.5)) }
+        if abs(Double(page) - position) < 0.0005 { position = Double(page) }
+        // Moving along shakes the globes a little.
+        stir = max(stir * exp(-dt / 1.1), min(1, abs(position - before) / max(dt, 0.001) * 0.8))
+        let atEnd = position > Double(book.count) - 1.5
+        endSince = atEnd ? (endSince ?? now) : nil
+        return StoryStage(book: book, height: height).draws(at: position, t: still ? 0 : now.truncatingRemainder(dividingBy: 10_000), stir: still ? 0 : stir,
+                                                            sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) }
+    }
+}
+
+private struct StoryMetalView: UIViewRepresentable {
+    let player: StoryPlayer
+    let paused: Bool
+    let still: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(player) }
+
+    func makeUIView(context: Context) -> MTKView {
+        let view = MTKView(frame: .zero, device: player.renderer?.device)
+        view.colorPixelFormat = StoryRenderer.format
+        view.preferredFramesPerSecond = 60
+        view.backgroundColor = UIColor(red: 0.03, green: 0.06, blue: 0.17, alpha: 1)
+        view.delegate = context.coordinator
+        return view
+    }
+
+    func updateUIView(_ view: MTKView, context: Context) {
+        context.coordinator.still = still
+        view.isPaused = paused
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, MTKViewDelegate {
+        let player: StoryPlayer
+        var still = false
+        init(_ player: StoryPlayer) { self.player = player }
+        func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+        func draw(in view: MTKView) {
+            let size = view.drawableSize
+            guard size.width > 0, let draws = player.draws(now: CACurrentMediaTime(), height: size.height / size.width, still: still),
+                  let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+                  let commands = player.renderer?.encode(draws, to: pass, height: size.height / size.width) else { return }
+            commands.present(drawable)
+            commands.commit()
+        }
+    }
+}
+
+/// Every word in the book.
+private struct StoryWordsView: View {
+    @Binding var words: StoryWords
+    let book: StoryBook
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Cover") {
+                    TextField("Title", text: $words.title)
+                    TextField("For", text: $words.dedication, axis: .vertical)
+                }
+                Section("Months") {
+                    ForEach(book.pages, id: \.start) { page in
+                        NavigationLink {
+                            StoryLineView(page: page, line: line(page))
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(page.name)
+                                Text(page.line).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Section("Letter on the Last Page") {
+                    TextField("Letter", text: $words.letter, axis: .vertical).lineLimit(4...12)
+                }
+            }
+            .navigationTitle("Words")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+
+    private func line(_ page: StoryPage) -> Binding<String> {
+        let key = StoryWords.key(page.start)
+        return Binding { words.lines[key] ?? StoryWords.lines[page.month - 1] } set: { words.lines[key] = $0 }
+    }
+}
+
+/// One month's line: write it, or say what happened and have one suggested on the phone.
+private struct StoryLineView: View {
+    let page: StoryPage
+    @Binding var line: String
+    @State private var notes = ""
+    @State private var suggestion: String?
+    @State private var writing = false
+    @State private var failed = false
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Line", text: $line, axis: .vertical)
+            } header: {
+                Text("On the Page")
+            }
+            if StoryWriter.available {
+                Section {
+                    TextField("What was happening?", text: $notes, axis: .vertical).lineLimit(2...6)
+                    Button(writing ? "Writing…" : suggestion == nil ? "Suggest a Line" : "Suggest Another") { suggest() }
+                        .disabled(writing || notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if let suggestion {
+                        Text(suggestion).italic()
+                        Button("Use This Line") { line = suggestion }
+                    }
+                } header: {
+                    Text("Help Me Write")
+                } footer: {
+                    Text(failed ? "That didn’t work. Try again in other words." : "Written on your iPhone. Your notes aren’t sent anywhere.")
+                }
+            }
+        }
+        .navigationTitle(page.name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func suggest() {
+        writing = true
+        failed = false
+        Task {
+            do { suggestion = try await StoryWriter.line(month: page.name, notes: notes) } catch { failed = true }
+            writing = false
+        }
+    }
+}
+
+/// Makes the video, plays it, and shares it.
+private struct StoryFilmSheet: View {
+    let book: StoryBook
+    let renderer: StoryRenderer
+    @State private var progress = 0.0
+    @State private var film: URL?
+    @State private var player: AVPlayer?
+    @State private var problem: String?
+    @State private var attempt = 0
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let film, let player {
+                    VStack {
+                        VideoPlayer(player: player).clipShape(RoundedRectangle(cornerRadius: 12))
+                        ShareLink(item: film) { Label("Share Video", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .accessibilityIdentifier("story-share-video")
+                    }
+                    .padding()
+                } else if let problem {
+                    ContentUnavailableView {
+                        Label("No Video Yet", systemImage: "film")
+                    } description: {
+                        Text(problem)
+                    } actions: {
+                        Button("Try Again") { self.problem = nil; attempt += 1 }
+                    }
+                } else {
+                    ProgressView(value: progress) {
+                        Text("Making your video")
+                    } currentValueLabel: {
+                        Text("Keep \(Agent.name) open. It’s made on your iPhone.")
+                    }
+                    .padding(40)
+                }
+            }
+            .navigationTitle("Video")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(film == nil ? "Cancel" : "Done") { dismiss() } } }
+        }
+        .interactiveDismissDisabled(film == nil && problem == nil)
+        .task(id: attempt) { await make() }
+        .onDisappear { player?.pause() }
+    }
+
+    private func make() async {
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = false }
+        let started = Date()
+        do {
+            await renderer.prepare(book) { progress = $0 * 0.2 }
+            let url = try await StoryFilm.make(book, with: renderer) { progress = 0.2 + $0 * 0.8 }
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+            VoiceSessionController.appLog("story_film pages=\(book.count) ms=\(Int(Date().timeIntervalSince(started) * 1000)) bytes=\(size)")
+            player = AVPlayer(url: url)
+            film = url
+            player?.play()
+        } catch is CancellationError {
+        } catch {
+            VoiceSessionController.appLog("story_film failed \(error)")
+            problem = error.localizedDescription
+        }
+    }
+}
