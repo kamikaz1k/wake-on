@@ -59,7 +59,7 @@ enum StoryPicker {
         let byMonth = Dictionary(grouping: photos.filter { !$0.utility }) { calendar.dateInterval(of: .month, for: $0.date)!.start }
         return months(endingAt: now, calendar: calendar).map { start in
             let photos = byMonth[start] ?? []
-            return Month(start: start, candidates: ranked(photos.filter { !rejected.contains($0.id) }), total: photos.count)
+            return Month(start: start, candidates: ranked(photos, rejected: rejected), total: photos.count)
         }
     }
 
@@ -78,8 +78,9 @@ enum StoryPicker {
     }
 
     /// Best first: the best of every moment, then every moment's second best, and so on, leaving
-    /// out near-duplicates of what's already chosen from the same moment.
-    static func ranked(_ photos: [StoryPhoto]) -> [StoryPhoto] {
+    /// out near-duplicates of what's already chosen. Rejected photos are ranked too and taken out
+    /// at the end, so a swap brings in the next in line and never the rejected photo's twin.
+    static func ranked(_ photos: [StoryPhoto], rejected: Set<String> = []) -> [StoryPhoto] {
         var rounds: [[(photo: StoryPhoto, score: Double)]] = []
         for moment in moments(photos) {
             // Many photos of one thing means it mattered.
@@ -93,13 +94,14 @@ enum StoryPicker {
             }
         }
         var chosen: [StoryPhoto] = []
+        let keep = keep + photos.filter { rejected.contains($0.id) }.count
         for next in rounds.flatMap({ $0.sorted { ($0.score, $1.photo.id) > ($1.score, $0.photo.id) } }) where chosen.count < keep {
             // The same shot can come back on another day (saved again, or the same view).
             if !chosen.contains(where: { (distance($0.print, next.photo.print) ?? .infinity) < duplicateDistance }) {
                 chosen.append(next.photo)
             }
         }
-        return chosen
+        return chosen.filter { !rejected.contains($0.id) }
     }
 
     static func isDuplicate(_ a: StoryPhoto, _ b: StoryPhoto) -> Bool {

@@ -70,10 +70,7 @@ struct StoryView: View {
             }
         }
         .sheet(item: $selected) { photo in
-            StoryPhotoSheet(photo: photo) {
-                selected = nil
-                scanner.swap(photo)
-            }
+            StoryPhotoSheet(photo: photo)
         }
         .onAppear { UIApplication.shared.isIdleTimerDisabled = scanning }
         .onChange(of: scanning) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
@@ -104,14 +101,15 @@ struct StoryView: View {
 }
 
 private struct StoryPhotoSheet: View {
-    let photo: StoryPhoto
-    let swap: () -> Void
+    @State var photo: StoryPhoto
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             StoryImage(id: photo.id, side: 1400, network: true)
                 .scaledToFit()
+                .id(photo.id)
+                .transition(.opacity)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle(photo.date.formatted(date: .long, time: .omitted))
                 .navigationBarTitleDisplayMode(.inline)
@@ -122,6 +120,15 @@ private struct StoryPhotoSheet: View {
                             .accessibilityIdentifier("story-swap")
                     }
                 }
+        }
+    }
+
+    /// Shows the photo that came in, so it can be swapped again; closes when the month has no more.
+    private func swap() {
+        if let next = StoryScanner.shared.swap(photo) {
+            withAnimation { photo = next }
+        } else {
+            dismiss()
         }
     }
 }

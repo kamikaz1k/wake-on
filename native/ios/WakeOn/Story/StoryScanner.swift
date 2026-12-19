@@ -49,11 +49,17 @@ final class StoryScanner: ObservableObject {
 
     func stop() { task?.cancel() }
 
-    /// Takes a photo out; the month's next best comes in.
-    func swap(_ photo: StoryPhoto) {
+    /// Takes a photo out; the month's next best comes in and is returned (nil when there's none).
+    @discardableResult
+    func swap(_ photo: StoryPhoto) -> StoryPhoto? {
+        guard let m = months.firstIndex(where: { $0.candidates.contains { $0.id == photo.id } }) else { return nil }
         rejected.insert(photo.id)
         saveChoices()
-        pick()
+        let before = Set(months[m].picks.map(\.id))
+        months[m].candidates.removeAll { $0.id == photo.id }
+        let new = months[m].picks.first { !before.contains($0.id) }
+        VoiceSessionController.appLog("story_swap replaced=\(new != nil) left=\(months[m].candidates.count)")
+        return new
     }
 
     func undoSwaps() {

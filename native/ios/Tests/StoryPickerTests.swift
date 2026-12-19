@@ -56,6 +56,22 @@ final class StoryPickerTests: XCTestCase {
         XCTAssertEqual(StoryPicker.ranked(shots).map(\.id), ["a", "c"])
     }
 
+    /// Swapping a photo out used to bring back its near-identical twin.
+    func testASwapBringsInTheNextInLineNotATwin() {
+        var photos = (1...7).map { (day: Int) -> StoryPhoto in
+            var print = [Float](repeating: 0, count: 8)
+            print[day] = 1
+            return photo("day\(day)", at(6, day), look: 1 - Double(day) / 10, print: print)
+        }
+        photos.append(photo("twin", at(6, 1, 12, 1), look: 0.85, print: [0.1, 1, 0, 0, 0, 0, 0, 0]))
+        func picks(_ rejected: Set<String>) -> [String] {
+            StoryPicker.year(photos, now: at(12, 18), rejected: rejected, calendar: calendar)[5].picks.map(\.id)
+        }
+        XCTAssertEqual(picks([]), ["day1", "day2", "day3", "day4", "day5"])
+        XCTAssertEqual(picks(["day1"]), ["day2", "day3", "day4", "day5", "day6"])
+        XCTAssertEqual(picks(["day1", "day6"]), ["day2", "day3", "day4", "day5", "day7"])
+    }
+
     /// A month of 1,500 photos is ranked quickly enough to swap without a wait.
     func testABigMonthIsRankedQuickly() {
         let photos: [StoryPhoto] = (0..<1500).map { (i: Int) -> StoryPhoto in
