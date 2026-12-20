@@ -33,6 +33,7 @@ struct StoryCoverView: View {
                         }
                     }
                 }
+                .contentMargins(.bottom, 24, for: .scrollContent)
                 .onAppear { scroll.scrollTo(chosen, anchor: .center) }
             }
             .navigationTitle("Cover Photo")
@@ -52,8 +53,9 @@ struct StoryCoverView: View {
     private func tile(_ photo: StoryPhoto, on: Bool) -> some View {
         Button { words.putOnCover(photo.id, book: StoryBook(months: months, words: words)) } label: {
             Color.clear.aspectRatio(1, contentMode: .fit)
-                .overlay { StoryImage(id: photo.id, side: 300, frees: true, badge: true).scaledToFill() }
+                .overlay { StoryImage(id: photo.id, side: 300, frees: true).scaledToFill() }
                 .clipped()
+                .overlay(alignment: .topLeading) { StoryLiveBadge(id: photo.id) }
                 .overlay(alignment: .bottomTrailing) {
                     if on {
                         Image(systemName: "checkmark.circle.fill")

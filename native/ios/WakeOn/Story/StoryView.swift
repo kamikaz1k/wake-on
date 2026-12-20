@@ -230,8 +230,9 @@ private struct StoryMonthSheet: View {
                             grid = false
                         } label: {
                             Color.clear.aspectRatio(1, contentMode: .fit)
-                                .overlay { StoryImage(id: photo.id, side: 300, frees: true, badge: true).scaledToFill() }
+                                .overlay { StoryImage(id: photo.id, side: 300, frees: true).scaledToFill() }
                                 .clipped()
+                                .overlay(alignment: .topLeading) { StoryLiveBadge(id: photo.id) }
                                 .overlay(alignment: .bottomTrailing) {
                                     if picked {
                                         Image(systemName: "checkmark.circle.fill")
@@ -272,6 +273,19 @@ private struct StoryMonthSheet: View {
     }
 }
 
+/// Marks a Live Photo: it can move in a globe.
+struct StoryLiveBadge: View {
+    let id: String
+    @State private var live = false
+
+    var body: some View {
+        Image(systemName: "livephoto").font(.caption).foregroundStyle(.white).shadow(radius: 2).padding(5)
+            .opacity(live ? 1 : 0)
+            .accessibilityHidden(true)
+            .task(id: id) { live = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject?.mediaSubtypes.contains(.photoLive) ?? false }
+    }
+}
+
 /// A photo from the library. `network`: fetch it from iCloud when the phone only has a small copy.
 struct StoryImage: View {
     let id: String
@@ -279,21 +293,14 @@ struct StoryImage: View {
     var network = false
     /// Lets go of the picture when it scrolls away: a month can have hundreds.
     var frees = false
-    /// Marks the ones that can move in a globe.
-    var badge = false
-    @State private var live = false
     @State private var image: UIImage?
 
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable() } else { Rectangle().fill(.quaternary) }
         }
-        .overlay(alignment: .topLeading) {
-            if live { Image(systemName: "livephoto").font(.caption).foregroundStyle(.white).shadow(radius: 2).padding(5).accessibilityHidden(true) }
-        }
         .onDisappear { if frees { image = nil } }
         .task(id: id) {
-            if badge { live = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject?.mediaSubtypes.contains(.photoLive) ?? false }
             for await next in Self.images(id: id, side: side, network: network) { image = next }
         }
     }

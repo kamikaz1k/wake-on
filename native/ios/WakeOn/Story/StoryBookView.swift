@@ -21,6 +21,9 @@ struct StoryBookView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
+    /// As tall as fits under the globe, to see what is chosen for it.
+    private static let under = PresentationDetent.fraction(0.36)
+
     private var book: StoryBook { StoryBook(months: months, words: words) }
 
     var body: some View {
@@ -88,8 +91,8 @@ struct StoryBookView: View {
         }
         .sheet(isPresented: $covering) {
             StoryCoverView(words: $words, months: months)
-                .presentationDetents([.medium, .large])
-                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+                .presentationDetents([Self.under, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: Self.under))
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: heldAt)
         .sheet(isPresented: $editing) { StoryWordsView(words: $words, book: book) }
