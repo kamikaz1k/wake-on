@@ -7,7 +7,7 @@ struct StorySprite {
     /// In the shader's order. `ornament` and `star` are no longer drawn: crystal and the baked tree took their place.
     enum Kind: Float {
         case backdrop, inside, cutout, mound, glass, base, ornament, picture, glow, snow, heart, petal, leaf, thread, star, shadow, drift,
-             lit, shine, crystal, flake, glint
+             lit, shine, crystal, flake, glint, storm
     }
     /// Centre and half size.
     var place: SIMD4<Float>

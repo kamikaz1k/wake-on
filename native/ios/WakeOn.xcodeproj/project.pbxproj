@@ -644,6 +644,13 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>22FE5C2A37755A9978242F48</key>
+		<dict>
+			<key>fileRef</key>
+			<string>D5DBB7506F0908BD04AC92D9</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>23302364766C959F3F1FECD5</key>
 		<dict>
 			<key>isa</key>
@@ -3734,6 +3741,7 @@
 				<string>107DBD564D843AA202C0D4D4</string>
 				<string>6F18B041784D58E1A6B228DE</string>
 				<string>427E2B07339E51885FA1F570</string>
+				<string>22FE5C2A37755A9978242F48</string>
 				<string>D2B078C8EAD8D15AE0F7CCBE</string>
 				<string>ED99ADF2A0D125BFE54A32EF</string>
 				<string>97796C09FF158D513ADA61DF</string>
@@ -4175,6 +4183,17 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>D5DBB7506F0908BD04AC92D9</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryStorm.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>D799BAE6088A90139B415FCC</key>
 		<dict>
 			<key>containerPortal</key>
@@ -4356,6 +4375,7 @@
 				<string>6677A4AFA1D21BEB31CCCE1E</string>
 				<string>82778DD0335590E0FFB7FE92</string>
 				<string>08724C13F03121C0CBB68E14</string>
+				<string>D5DBB7506F0908BD04AC92D9</string>
 				<string>54FBFA2BA5AB99412738E51C</string>
 				<string>4B50FE05833B5240EA5ED06B</string>
 				<string>3DAC6327C1B1DA5F484DBFC3</string>

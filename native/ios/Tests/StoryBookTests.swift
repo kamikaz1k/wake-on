@@ -79,6 +79,41 @@ final class StoryBookTests: XCTestCase {
         }
     }
 
+    /// The book opens in a blizzard, which waits for what's behind it, but not for ever.
+    func testTheStormClearsWhenThePageIsThere() {
+        func run(ready: @escaping (Double) -> Double, still: Bool = false) -> (hid: Double, whole: Double) {
+            var storm = StoryStorm(), t = 0.0, hid = 0.0
+            XCTAssertFalse(storm.draws(height: 2.17, style: .ormolu, still: still).isEmpty, "there from the first frame")
+            while !storm.over, t < 60 {
+                storm.step(1 / 60, ready: ready(t), height: 2.17, still: still)
+                t += 1 / 60
+                if storm.covers { hid = t }
+                let draws = storm.draws(height: 2.17, style: .ormolu, still: still)
+                XCTAssertTrue(draws.allSatisfy { $0.texture == nil && $0.sprite.place.x.isFinite && $0.sprite.place.w > 0 }, "needs no pictures")
+                if storm.covers {
+                    XCTAssertEqual(draws[0].sprite.look.z, 1, "hides everything")
+                    if !still { XCTAssertGreaterThan(draws.count, 250, "the air stays full") }
+                }
+            }
+            XCTAssertTrue(storm.draws(height: 2.17, style: .ormolu, still: still).allSatisfy { $0.sprite.look.z < 0.02 }, "nothing left to vanish at once")
+            return (hid, t)
+        }
+        XCTAssertEqual(run(ready: { _ in 1 }).hid, StoryStorm.least, accuracy: 0.05)
+        XCTAssertEqual(run(ready: { $0 < 4 ? 0.9 : 1 }).hid, 4, accuracy: 0.05)
+        XCTAssertEqual(run(ready: { _ in 0.5 }).hid, StoryStorm.most, accuracy: 0.05)
+        let calm = run(ready: { _ in 1 }, still: true)
+        XCTAssertLessThan(calm.whole - calm.hid, 1.2, "Reduce Motion: a short fade")
+    }
+
+    /// What the page in view needs is known, so it can come first.
+    @MainActor func testWhatAPageNeeds() {
+        let book = StoryBook(months: months(), words: StoryWords())
+        let page = StoryRenderer.needs(book, 1), cover = StoryRenderer.needs(book, 0)
+        XCTAssertEqual(page.globe + page.small, book.pages[0].photos)
+        XCTAssertEqual(cover.globe + cover.small, book.cover)
+        XCTAssertEqual(StoryRenderer.needs(book, book.count - 1).small, book.pages.map(\.main))
+    }
+
     /// Tapping an ornament swaps it with the globe's photo; the others stay where they hang.
     func testAnOrnamentChangesPlacesWithTheGlobe() throws {
         var words = StoryWords()
