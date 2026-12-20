@@ -52,7 +52,12 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    different depths: two in focus under the garland, one close to the reader, one behind it. Near
    ones pass faster when the page turns. Tapped, an ornament flies into the globe behind the
    snow, and the globe's photo comes out and takes its place (`StoryStage.Flight`,
-   `StoryWords.swap`); the globe shakes once that one is back on its thread.
+   `StoryWords.swap`); the globe shakes once that one is back on its thread. The cover's ornaments
+   do the same (`StoryWords.swapCover`).
+   **Which design (built):** a new book mixes all five on every page. Hold an ornament, or use
+   Change the Look › Ornaments…, to change that one, its month or the whole book
+   (`StoryOrnamentsView`). Mixed is offered for a month or the book. The choice is kept by
+   photo (`StoryWords.ornaments`, `allOrnaments`), so it goes with the photo to the cover and the tree.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
    `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (1.8 MB), and loaded by
    `StoryTrim`. The same ones are used in every style, Winter Hills included.
@@ -70,17 +75,18 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
      plain print where the photo goes, black and pale: the difference is the light that reaches
      the print, so the shader adds the photo times that light to the black-print picture and
      needs no mask. The atlas `ornament` has a row per design: with gold, with silver, and the
-     print's light (for cut crystal also the facets' normals). Two things are drawn live from the
+     print's light (for cut crystal also the facets' normals). Three things are drawn live from the
      `rooms` table so they change with the room and as the ornament turns: the silvered ball's
-     mirror (the bake leaves it out), and what cut crystal's facets mirror and let through, the
-     colours a little apart. There is no year tag. The thread ties on where each design's ring
+     mirror (the bake leaves it out); what cut crystal's facets mirror and let through, the
+     colours a little apart; and, in focus, the frame's 31 stones, each facet of a brilliant cut
+     mirroring its own piece of the room (`brilliant` in the shader; the baked ones went grey). There is no year tag. The thread ties on where each design's ring
      is (`StoryStage.eye(_:)`). Nothing changes from frame to frame except a slow turn and, every
      13 to 21 seconds for about a second, one glint; what it does is seeded by the photo, not by
      where it hangs.
    - *Out of focus* (`blur`, 0 to 1, in the sprite's `clip.x`): the shader reads the ornament or
-     snowflake at 19 places over a disc (0.12 of the radius across at 1), each from a coarser
-     level of the picture, so the outline spreads and softens as through a lens. The year fades,
-     and a glint opens into a small disc.
+     snowflake at 64 places over a disc (0.2 of the radius at 1), each from a coarser level of
+     the picture, and adds them as light, so bright points open into discs as through a lens. A
+     glint opens into a small disc.
    - *Snowflakes* are four designs of cut stones. The script follows a ray through every pixel
      once (`crystal.js`) and keeps the direction in the room it ends in, which the shader looks
      up. They hang from the garland between the photos and on the tree, turn on their threads,
