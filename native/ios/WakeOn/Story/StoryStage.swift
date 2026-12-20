@@ -1,4 +1,5 @@
 import Foundation
+import os
 import simd
 
 /// One thing to draw. Matches `StorySprite` in StoryShaders.metal. Lengths are in screen widths,
@@ -145,7 +146,8 @@ struct StoryStage {
     /// Where the globe in view is on the screen.
     func place(at position: Double) -> (x: Double, y: Double, r: Double) {
         guard let moment = moment(at: position) else { return position < 0.5 ? (0, 0.18, 0.27) : Self.globe }
-        return (0, 0.59 - 2.047 * 0.59 / moment.place.middle, 0.59 / moment.place.middle)
+        let r = 0.59 / moment.place.middle
+        return (0, 0.59 - book.style.rise * r, r)
     }
 
     private func room(at position: Double, _ moment: Moment, t: Double, sinceEnd: Double, shown: (String) -> Double) -> [StoryDraw] {
@@ -310,20 +312,77 @@ struct StoryStage {
         subscript<T>(dynamicMember path: KeyPath<Hung, T>) -> T { hung[keyPath: path] }
     }
     /// Every ornament is this large, and every snowflake, seen from where the garland hangs.
-    static let ornamentSize = 0.111, flakeSize = 0.049
+    static let ornamentSize = 0.095, flakeSize = 0.044
 
     /// The month's other photos. They hang still, at different depths: two under the garland, in
     /// focus, one close to the reader and one behind. Also where to tap.
     func ornaments(of page: StoryPage) -> [Ornament] {
-        // Where on the screen, and how far.
-        let spots = [(0.350, 0.605, 0.97), (-0.130, 0.425, 1.035), (-0.350, 0.660, 0.81), (0.112, 0.345, 1.27)]
-        let side = Self.side(page.month)
-        return zip(page.photos.dropFirst(), spots).enumerated().map { i, item in
-            let (photo, spot) = item, n = Double(page.month * 4 + i)
-            let x = side * spot.0 + 0.012 * (Self.hash(n) - 0.5), y = spot.1 + 0.024 * (Self.hash(n + 0.5) - 0.5) - half
-            // No two pages hang them quite alike.
-            return Ornament(photo: photo, hung: Hung(x, y, real: Self.ornamentSize, distance: spot.2 * (1 + 0.03 * (Self.hash(n + 0.25) - 0.5)), half: half))
+        zip(page.photos.dropFirst(), hanging(page.month).ornaments).map { Ornament(photo: $0, hung: $1) }
+    }
+
+    /// Where things hang on a page: no two pages quite alike, and nothing crowded.
+    private struct Hanging { var ornaments: [Hung], flakes: [Hung] }
+    private struct Place: Hashable { var month: Int, height: Double, style: GlobeStyle }
+    private static let hangings = OSAllocatedUnfairLock(initialState: [Place: Hanging]())
+
+    private func hanging(_ month: Int) -> Hanging {
+        let place = Place(month: month, height: height, style: book.style)
+        if let known = Self.hangings.withLock({ $0[place] }) { return known }
+        let made = hangUp(month)
+        Self.hangings.withLock { $0[place] = made }
+        return made
+    }
+
+    /// The least room anything should have round it, in screen widths.
+    static let least = 0.04
+
+    /// Hangs a page many ways, and keeps the first that leaves enough room, or else the roomiest.
+    private func hangUp(_ month: Int) -> Hanging {
+        // About where on the screen, and how far. Every other page is the other way round.
+        let spots = [(0.365, 0.610, 0.97), (-0.135, 0.440, 1.035), (-0.365, 0.640, 0.81), (0.120, 0.365, 1.27)]
+        let side = Self.side(month)
+        var best: [Hung] = [], most = -Double.infinity
+        for turn in 0..<240 {
+            let hung = spots.enumerated().map { i, spot in
+                let n = Double(month * 4 + i) + Double(turn) * 61.7
+                return Hung(side * spot.0 + 0.12 * (Self.hash(n) - 0.5), spot.1 + 0.24 * (Self.hash(n + 0.5) - 0.5) - half, real: Self.ornamentSize,
+                            distance: spot.2 * (1 + 0.03 * (Self.hash(n + 0.25) - 0.5)), half: half)
+            }
+            let free = hung.indices.map { i in clearance(hung[i], among: hung[..<i]) }.min() ?? 0
+            if free > most { (best, most) = (hung, free) }
+            if most >= Self.least { break }
         }
+        // Snowflakes go where there's most room left, one in focus and one far off, if there is any.
+        var flakes: [Hung] = []
+        for (i, distance) in [0.97, 1.28].enumerated() {
+            var found: Hung?, free = Self.least * 0.75
+            for n in 0..<160 {
+                let h = Double(month * 331 + i * 173 + n)
+                let one = Hung(0.9 * (Self.hash(h) - 0.5), 0.29 + 0.12 * Self.hash(h + 0.5) - half, real: Self.flakeSize, distance: distance, half: half)
+                let here = clearance(one, among: (best + flakes)[...], neck: 1)
+                if here > free { (found, free) = (one, here) }
+            }
+            if let found { flakes.append(found) }
+        }
+        return Hanging(ornaments: best, flakes: flakes)
+    }
+
+    /// How much room something has: to the edges, the garland and the globe, to the others, and to
+    /// the threads that pass it. Less than nothing when they touch. `neck`: how far up its thread
+    /// begins, in radii.
+    func clearance(_ one: Hung, among others: ArraySlice<Hung>, neck: Double = StoryStage.eye) -> Double {
+        let globe = place(at: 1), spread = one.r + (one.near ? 0.01 : 0)
+        // It may come near an edge, the greens and the glass, but not onto them.
+        var free = min(0.5 - abs(one.x) - spread, hypot(one.x - globe.x, one.y - globe.y) - globe.r - spread) + Self.least * 0.6
+        let greens = one.near ? -half + 0.20 : one.hook + 0.05
+        free = min(free, one.y - neck * one.r - greens + Self.least)
+        for other in others {
+            free = min(free, hypot(one.x - other.x, one.y - other.y) - one.r - other.r)
+            // The lower one's thread goes up past the other.
+            let upper = one.y < other.y ? one : other
+            free = min(free, abs(one.x - other.x) - upper.r + Self.least * 0.5)
+        }
+        return free
     }
 
     /// Which ornament of the page in view is at a point, if any: the one it's most inside of. Easy
@@ -344,15 +403,12 @@ struct StoryStage {
         subscript<T>(dynamicMember path: KeyPath<Hung, T>) -> T { hung[keyPath: path] }
     }
 
-    /// Crystal snowflakes on the garland of a page, between the photos and above the globe, near
-    /// and far too. They turn on their threads. They aren't for tapping.
+    /// Crystal snowflakes on the garland of a page, where the photos leave room. They turn on
+    /// their threads. They aren't for tapping.
     func flakes(page index: Int, t: Double) -> [Flake] {
-        let spots = [(-0.270, 0.315, 0.96), (0.262, 0.385, 1.05), (-0.445, 0.380, 0.77), (0.440, 0.300, 1.30)]
-        let side = Self.side(book.pages.indices.contains(index - 1) ? book.pages[index - 1].month : 1)
-        return spots.enumerated().map { i, spot in
+        hanging(book.pages.indices.contains(index - 1) ? book.pages[index - 1].month : 1).flakes.enumerated().map { i, hung in
             let n = Double(index * 4 + i)
-            return Flake(hung: Hung(side * spot.0, spot.1 - half, real: Self.flakeSize, distance: spot.2 * (1 + 0.05 * (Self.hash(n + 2) - 0.5)), half: half),
-                         turn: 0.95 * sin(t * (0.33 + 0.2 * Self.hash(n + 5)) + n * 1.7), design: (index + i) % 4)
+            return Flake(hung: hung, turn: 0.95 * sin(t * (0.33 + 0.2 * Self.hash(n + 5)) + n * 1.7), design: (index + i) % 4)
         }
     }
 

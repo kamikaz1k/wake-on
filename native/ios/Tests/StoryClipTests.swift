@@ -26,11 +26,12 @@ final class StoryClipTests: XCTestCase {
         }.cgImage!
     }
 
-    private func film(_ count: Int) async throws -> URL {
+    /// `sides`: how much wider than the photo it is, on each side.
+    private func film(_ count: Int, sides: Int = 0) async throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-test-\(UUID().uuidString).mov")
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 960, AVVideoHeightKey: 720, AVVideoColorPropertiesKey: StoryClip.color])
-        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 960, kCVPixelBufferHeightKey as String: 720])
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 960 + 2 * sides, AVVideoHeightKey: 720, AVVideoColorPropertiesKey: StoryClip.color])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: 960 + 2 * sides, kCVPixelBufferHeightKey as String: 720])
         writer.add(input); XCTAssertTrue(writer.startWriting()); writer.startSession(atSourceTime: .zero)
         for i in 0..<count {
             while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(3)) }
@@ -38,9 +39,10 @@ final class StoryClipTests: XCTestCase {
             CVPixelBufferPoolCreatePixelBuffer(nil, try XCTUnwrap(adaptor.pixelBufferPool), &buffer)
             let b = try XCTUnwrap(buffer)
             CVPixelBufferLockBaseAddress(b, [])
-            let c = CGContext(data: CVPixelBufferGetBaseAddress(b), width: 960, height: 720, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b), space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            let c = CGContext(data: CVPixelBufferGetBaseAddress(b), width: 960 + 2 * sides, height: 720, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(b), space: CGColorSpace(name: CGColorSpace.sRGB)!,
                               bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-            c?.draw(picture(i, of: count), in: CGRect(origin: .zero, size: Self.size))
+            c?.setFillColor(gray: 0.35, alpha: 1); c?.fill(CGRect(x: 0, y: 0, width: 2000, height: 720))
+            c?.draw(picture(i, of: count), in: CGRect(origin: CGPoint(x: sides, y: 0), size: Self.size))
             CVPixelBufferUnlockBaseAddress(b, [])
             XCTAssertTrue(adaptor.append(b, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30)))
         }
@@ -146,8 +148,13 @@ final class StoryClipTests: XCTestCase {
 
     /// A photo that fills its globe from top to bottom leaves nothing to spare at the edges, and a
     /// hand moves by less than a pixel at a time: it used to hop by whole ones, and to drift.
-    @MainActor func testItIsHeldStillToAPartOfAPixel() async throws {
-        let video = try await film(70), url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-test-\(UUID().uuidString).mov")
+    @MainActor func testItIsHeldStillToAPartOfAPixel() async throws { try await hold(sides: 0) }
+
+    /// A phone's videos can be wider than their photos.
+    @MainActor func testAVideoWiderThanItsPhotoFitsToo() async throws { try await hold(sides: 48) }
+
+    @MainActor private func hold(sides: Int) async throws {
+        let video = try await film(70, sides: sides), url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-test-\(UUID().uuidString).mov")
         defer { for u in [video, url] { try? FileManager.default.removeItem(at: u) } }
         let small = try XCTUnwrap(StoryArt.canvas(320, 240))
         small.draw(picture(nil, of: 70), in: CGRect(x: 0, y: 0, width: 320, height: 240))
@@ -160,6 +167,12 @@ final class StoryClipTests: XCTestCase {
             let image = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(), provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
             return try XCTUnwrap(StoryHolder.Gray(XCTUnwrap(image)))
         }
+        // In the photo's own place, at its size.
+        let same = try XCTUnwrap(StoryArt.canvas(side, side))
+        same.draw(try XCTUnwrap(picture(nil, of: 70).cropping(to: CGRect(x: 120, y: 0, width: 720, height: 720))), in: CGRect(x: 0, y: 0, width: side, height: side))
+        let place = try XCTUnwrap(StoryHolder(gray(Array(UnsafeBufferPointer(start: same.data!.assumingMemoryBound(to: UInt8.self), count: side * side * 4)))).find(in: gray(all[0])))
+        print("clip place", place)
+        XCTAssertLessThan(max(abs(place.move.x), abs(place.move.y)), 1.5); XCTAssertEqual(place.turn.x, 1, accuracy: 0.004)
         let holder = StoryHolder(try gray(all[0])), moves = try stride(from: 0, to: all.count, by: 3).map { try XCTUnwrap(holder.find(in: gray(all[$0]))) }
         let most = moves.map { max(abs($0.move.x), abs($0.move.y)) }.max() ?? 99
         print("clip held, of 640", most, moves.map { String(format: "%.2f,%.2f", $0.move.x, $0.move.y) })

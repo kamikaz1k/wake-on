@@ -54,6 +54,10 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    snow, and the globe's photo comes out and takes its place (`StoryStage.Flight`,
    `StoryWords.swap`); the globe shakes once that one is back on its thread. The cover's ornaments
    do the same (`StoryWords.swapCover`).
+   **Where they hang (built):** `StoryStage.hangUp` hangs a page up to 240 ways from four rough
+   places and keeps the first in which everything has `least` (0.04 of the screen's width) round it:
+   the others, their threads, the globe of that style, the greens and the screen's edge. The
+   snowflakes then take the roomiest places left, or stay away.
    **Distances (built):** all ornaments are one size and all snowflakes another; `StoryLens` works
    out from how far each hangs how large it looks, how blurred it is and how fast it passes.
    **Opening (built):** the book opens in a blizzard, there from the first frame and needing no
@@ -72,13 +76,19 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    from the list of months or Change the Look › Cover Photo…. Both open the grid under the book's
    own globe, which tries on each photo that's tapped; Use keeps it, Cancel or a swipe down doesn't.
    The globe rests while the grid scrolls, and `StoryLibrary` looks photos up off the main thread.
+   While the grid is up the globe is drawn at 0.6 detail or less, the sheet is solid (blurring a
+   moving globe costs more than the globe), and no Live Photo is prepared until one has been looked
+   at for 1.2 s. `story_scroll frames= late=` in the log counts the frames missed while scrolling.
    **Live Photos (built):** one that's in an ornate globe moves (`StoryClip`). The photo shows
    first; then its video is fetched, held steady against the photo, trimmed to the part where the
    phone was still, its people cut out of every frame, and its end dissolved into its
    beginning; people go there and back instead, as a dissolve gives them two heads. `StoryHolder`
    holds it still: Vision finds only whole pixels of a small copy, which showed as hops of 2 to 4
    on the phone, so it follows the edges from there, against the video's middle frame, to a small
-   part of one (0.14 of 640 in the test). Past the frame's edge, the edge goes on.
+   part of one (0.14 of 640 in the test). Past the frame's edge, the edge goes on. A phone's video
+   often shows about 10% more than its photo, at the sides or above and below: the photo is tried as
+   high as the video and as wide, and the better fit is kept. Phone builds are optimized
+   (`deploy-phone.py`): without that, 130 frames took 16 s.
    That's kept as a small video in Caches (three squares side by side: what's behind the people, the
    people, their outline), so it's worked out once. `StoryClipPlayer` decodes it a few frames ahead
    into the card's and the cut-out's textures, and moves the outline snow lies on. The film plays

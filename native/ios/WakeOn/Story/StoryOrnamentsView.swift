@@ -50,6 +50,7 @@ struct StoryOrnamentsView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .presentationBackground(Color(.systemBackground))
         .onAppear { if photo != nil { scope = .photo } }
         .onChange(of: photo) { _, new in
             if new != nil { scope = .photo } else if scope == .photo { scope = .page }

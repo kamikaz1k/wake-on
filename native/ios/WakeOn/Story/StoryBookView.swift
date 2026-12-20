@@ -12,8 +12,6 @@ struct StoryBookView: View {
     @State private var words = StoryWords.load()
     /// Seen in the cover's globe, but not chosen yet.
     @State private var trying: StoryCoverPick?
-    /// The grid over it moves, and needs the phone's time more.
-    @State private var scrolling = false
     @State private var player = StoryPlayer()
     @State private var editing = false
     @State private var filming = false
@@ -42,7 +40,7 @@ struct StoryBookView: View {
     var body: some View {
         NavigationStack {
             GeometryReader { proxy in
-                StoryMetalView(player: player, paused: scenePhase != .active || filming || editing || scrolling, calm: covering, still: reduceMotion)
+                StoryMetalView(player: player, paused: scenePhase != .active || filming || editing, calm: covering || choosing, still: reduceMotion)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 8)
                         .onChanged { player.drag($0.translation.width / proxy.size.width, down: $0.translation.height / proxy.size.width) }
@@ -114,7 +112,7 @@ struct StoryBookView: View {
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
         .sheet(isPresented: $covering) {
-            StoryCoverView(months: months, shown: StoryBook(months: months, words: tried).cover.first, trying: $trying, scrolling: { scrolling = $0 }) {
+            StoryCoverView(months: months, shown: StoryBook(months: months, words: tried).cover.first, trying: $trying, scrolling: { player.scrolling = $0 }) {
                 words = tried
                 covering = false
             }
@@ -158,6 +156,9 @@ final class StoryPlayer {
     @ObservationIgnored private var last: Double?
     @ObservationIgnored private var endSince: Double?
     @ObservationIgnored private let motion = CMMotionManager()
+    /// The grid over it moves, and needs the phone's time more.
+    @ObservationIgnored var scrolling = false { didSet { if scrolling != oldValue { hitches.watch(scrolling) } } }
+    @ObservationIgnored private let hitches = StoryHitches()
     @ObservationIgnored private var loading: Task<Void, Never>?
     /// What the book opens in, until it has blown clear.
     @ObservationIgnored private var storm: StoryStorm? = StoryStorm()
@@ -412,10 +413,39 @@ final class StoryPlayer {
     }
 }
 
+/// Counts the frames the screen missed while a grid scrolled, for the log.
+@MainActor
+final class StoryHitches: NSObject {
+    private var link: CADisplayLink?, last = 0.0, frames = 0, late = 0, worst = 0.0, began = 0.0
+
+    func watch(_ on: Bool) {
+        link?.invalidate()
+        link = nil
+        if on {
+            (last, frames, late, worst, began) = (0, 0, 0, 0, CACurrentMediaTime())
+            link = CADisplayLink(target: self, selector: #selector(tick))
+            link?.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+            link?.add(to: .main, forMode: .common)
+        } else if frames > 20 {
+            VoiceSessionController.appLog(String(format: "story_scroll frames=%d late=%d worst_ms=%.0f s=%.1f", frames, late, worst * 1000, CACurrentMediaTime() - began))
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        defer { last = link.timestamp }
+        guard last > 0 else { return }
+        let gap = link.timestamp - last
+        frames += 1
+        worst = max(worst, gap)
+        // Longer than two frames at 60.
+        if gap > 0.025 { late += 1 }
+    }
+}
+
 private struct StoryMetalView: UIViewRepresentable {
     let player: StoryPlayer
     let paused: Bool
-    /// Half as often, when something else is being looked at too.
+    /// Something else is being looked at too: a lighter picture.
     let calm: Bool
     let still: Bool
 
@@ -445,7 +475,7 @@ private struct StoryMetalView: UIViewRepresentable {
         init(_ player: StoryPlayer) { self.player = player }
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
         func draw(in view: MTKView) {
-            let size = view.drawableSize, calm = calm && !player.storming, rate = calm ? 30 : 60
+            let size = view.drawableSize, calm = calm && !player.storming, rate = calm && player.scrolling ? 30 : 60
             if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
             player.renderer?.calm = calm
             guard size.width > 0, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,

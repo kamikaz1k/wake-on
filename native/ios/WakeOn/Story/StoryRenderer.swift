@@ -76,7 +76,7 @@ final class StoryRenderer {
     private lazy var empty = kit.flatMap { GlobeInside(photo: nil, people: nil, trees: $0.trees, device: device) }
     /// How much of the screen's detail the live globe is drawn in, as the phone can keep up.
     private var pace = GlobePace(), lastFrame = 0.0
-    /// It's drawn less often on purpose, which isn't the phone falling behind.
+    /// Half covered by something else to look at: lighter to draw, and no measure of how the phone keeps up.
     var calm = false
 
     // MARK: Live Photos
@@ -118,7 +118,10 @@ final class StoryRenderer {
         guard let cut = insides[photo]?.cut else { return nil }
         if let url = files[photo], FileManager.default.fileExists(atPath: url.path) { return url }
         guard !motionless.contains(photo) else { return nil }
-        let work = Task.detached(priority: .userInitiated) { try await StoryClip.file(photo, as: cut) }
+        // Not for one that's only passed by, or while the next is tried on.
+        try? await Task.sleep(for: .seconds(1.2))
+        guard !Task.isCancelled else { return nil }
+        let work = Task.detached(priority: .utility) { try await StoryClip.file(photo, as: cut) }
         do {
             let url = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
             files[photo] = url
@@ -166,7 +169,7 @@ final class StoryRenderer {
         let seen = standing.map { film != nil ? 1 : StoryStage.ease((now - $0.since) / Self.fade) } ?? 0
         if engravings[words] == nil, let image = globe.design.engraving(words) { engravings[words] = GlobeInside.texture(device, image) }
         // Behind the storm nobody can tell, and the storm needs the GPU as well.
-        let scale = film != nil ? 1 : air == nil ? pace.detail : min(pace.detail, 0.5)
+        let scale = film != nil ? 1 : air != nil ? min(pace.detail, 0.5) : calm ? min(pace.detail, 0.6) : pace.detail
         let inside = standing.flatMap { standing in photo.map { living($0, standing.inside, moves: stage.book.moves, dt: dt, film: film != nil, into: commands) } }
         guard let texture = globe.draw(inside ?? empty, seen: seen, words: engravings[words], turn: moment.turn, dt: dt,
                                        width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, along: moment.along, into: commands) else { return }

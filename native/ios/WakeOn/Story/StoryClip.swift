@@ -24,7 +24,7 @@ enum StoryClip {
     /// The clip for a photo, made if it isn't there yet.
     static func file(_ id: String, as globe: StoryArt.Cut) async throws -> URL {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject, asset.mediaSubtypes.contains(.photoLive) else { throw Failure.notLive }
-        let c = globe.crop, key = "3 \(id) \(asset.modificationDate?.timeIntervalSince1970 ?? 0) \(Int(c.minX * 1000)) \(Int(c.minY * 1000)) \(Int(c.width * 1000)) \(globe.people)"
+        let c = globe.crop, key = "4 \(id) \(asset.modificationDate?.timeIntervalSince1970 ?? 0) \(Int(c.minX * 1000)) \(Int(c.minY * 1000)) \(Int(c.width * 1000)) \(globe.people)"
         let name = SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
         let url = folder.appendingPathComponent(name).appendingPathExtension("mov")
         if FileManager.default.fileExists(atPath: url.path) { return url }
@@ -53,9 +53,6 @@ enum StoryClip {
         // Upright, and evenly spaced.
         let upright = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: asset), size = upright.renderSize
         upright.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
-        let shape = CGFloat(globe.still.width) / CGFloat(globe.still.height)
-        // A photo that was cropped later shows something else than its video.
-        guard abs(size.width / size.height / shape - 1) < 0.06 else { throw Failure.shape(video: size, photo: shape) }
         /// Every few frames, one after the other.
         func each(_ work: ([Sample]) async throws -> Void) async throws {
             let reader = try AVAssetReader(asset: asset), output = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
@@ -79,15 +76,26 @@ enum StoryClip {
         // one against the photo, which looks a little different from its video.
         var grays: [StoryHolder.Gray] = []
         try await each { samples in
-            grays += try await together(samples.count) { try gray(CIImage(cvPixelBuffer: samples[$0].image), like: size) }
+            grays += try await together(samples.count) { try gray(CIImage(cvPixelBuffer: samples[$0].image), on: size).gray }
         }
         guard grays.count > 2 else { throw Failure.short }
-        let seen = grays, holder = StoryHolder(seen[seen.count / 2]), still = try gray(CIImage(cgImage: globe.still), like: size)
-        let photoHold = StoryHolder(still).find(in: seen[seen.count / 2]) ?? StoryHold()
+        let seen = grays, holder = StoryHolder(seen[seen.count / 2])
+        // A phone's video can show more than its photo, at the sides or above and below: the photo
+        // is tried as high as the video, and as wide. One that was cropped later fits neither.
+        var fit: (hold: StoryHold, left: Double, whole: SIMD2<Double>)?
+        for high in [true, false] {
+            let still = try gray(CIImage(cgImage: globe.still), on: size, high: high)
+            if let found = StoryHolder(still.gray, within: still.part).search(seen[seen.count / 2]), found.left < fit?.left ?? 99 {
+                fit = (found.hold, found.left, SIMD2(still.part.width, still.part.height))
+            }
+        }
+        let shape = CGFloat(globe.still.width) / CGFloat(globe.still.height)
+        guard let fit else { throw Failure.shape(video: size, photo: shape) }
+        let photoHold = fit.hold, whole = fit.whole
         var holds: [StoryHold?] = []
         for from in stride(from: 0, to: seen.count, by: atOnce) {
             holds += try await together(min(atOnce, seen.count - from)) { k in
-                from + k == seen.count / 2 ? photoHold : holder.find(in: seen[from + k]).map { $0.after(photoHold) }
+                from + k == seen.count / 2 ? StoryHold() : holder.find(in: seen[from + k])
             }
         }
         // The phone comes up before the photo and goes down after it: only the part that's held.
@@ -103,7 +111,7 @@ enum StoryClip {
             let wanted = samples.indices.filter { kept.contains(from + $0) }
             shots += try await together(wanted.count) { k in
                 let i = wanted[k]
-                return try square(CIImage(cvPixelBuffer: samples[i].image), as: globe, held: held[from + i] ?? StoryHold(), small: small)
+                return try square(CIImage(cvPixelBuffer: samples[i].image), as: globe, held: (held[from + i] ?? StoryHold()).after(photoHold), whole: whole, small: small)
             }
         }
         guard shots.count == kept.count else { throw Failure.short }
@@ -197,22 +205,25 @@ enum StoryClip {
         }
     }
 
-    /// Small and gray, to see where things are.
-    private static func gray(_ image: CIImage, like size: CGSize) throws -> StoryHolder.Gray {
-        let scale = min(480 / max(size.width, size.height), 1), w = (size.width * scale).rounded(), h = (size.height * scale).rounded()
-        let small = image.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: h / image.extent.height, kCIInputAspectRatioKey: (w / image.extent.width) / (h / image.extent.height)])
-        guard let made = context.createCGImage(small, from: CGRect(x: 0, y: 0, width: w, height: h), format: .L8, colorSpace: CGColorSpaceCreateDeviceGray()), let gray = StoryHolder.Gray(made) else { throw Failure.writing }
-        return gray
+    /// Small and gray, to see where things are: in the middle of a picture with the shape of `size`,
+    /// as high as it or else as wide. `part`: where it is there.
+    private static func gray(_ image: CIImage, on size: CGSize, high: Bool = true) throws -> (gray: StoryHolder.Gray, part: CGRect) {
+        let small = min(480 / max(size.width, size.height), 1), w = (size.width * small).rounded(), h = (size.height * small).rounded()
+        let scale = high ? h / image.extent.height : w / image.extent.width, wide = image.extent.width * scale, tall = image.extent.height * scale
+        let placed = image.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale])
+            .transformed(by: CGAffineTransform(translationX: (w - wide) / 2, y: (h - tall) / 2))
+        guard let made = context.createCGImage(placed, from: CGRect(x: 0, y: 0, width: w, height: h), format: .L8, colorSpace: CGColorSpaceCreateDeviceGray()), let gray = StoryHolder.Gray(made) else { throw Failure.writing }
+        return (gray, CGRect(x: (w - wide) / 2, y: (h - tall) / 2, width: wide, height: tall))
     }
 
     /// A frame's part that's in the globe, where it was in the photo. `held`: how the photo lies on
-    /// this frame, when both are as small as `small`. Past the frame's edge its edge goes on.
-    private static func square(_ image: CIImage, as globe: StoryArt.Cut, held: StoryHold, small: SIMD2<Double>) throws -> CGImage {
-        let size = image.extent.size, scale = CGFloat(side) / (globe.crop.width * size.width)
+    /// this frame, when they're as small as `whole` and `small`. Past the frame's edge its edge goes on.
+    private static func square(_ image: CIImage, as globe: StoryArt.Cut, held: StoryHold, whole: SIMD2<Double>, small: SIMD2<Double>) throws -> CGImage {
+        let size = image.extent.size, scale = CGFloat(side) / (globe.crop.width * whole.x / small.x * size.width)
         // From a place in the square to the place in the frame, both from the bottom left.
         func place(_ x: Double, _ y: Double) -> CGPoint {
             let share = SIMD2(globe.crop.minX + x * globe.crop.width, globe.crop.minY + (1 - y) * globe.crop.height)
-            let at = (held((share - 0.5) * small) / small + 0.5) * SIMD2(size.width, size.height)
+            let at = (held((share - 0.5) * whole) / small + 0.5) * SIMD2(size.width, size.height)
             return CGPoint(x: at.x, y: size.height - at.y)
         }
         let o = place(0, 0), x = place(1, 0), y = place(0, 1)

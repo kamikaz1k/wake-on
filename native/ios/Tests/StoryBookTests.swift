@@ -58,6 +58,32 @@ final class StoryBookTests: XCTestCase {
         XCTAssertEqual(StoryArt.square(around: [], in: size), CGRect(x: 500, y: 0, width: 3000, height: 3000))
     }
 
+    /// Nothing on any page of any style touches anything else, the globe or the screen's edge.
+    func testNothingHangsInTheWay() throws {
+        for style in GlobeStyle.allCases where style != .classic {
+            if style != .classic, let device = MTLCreateSystemDefaultDevice() { XCTAssertEqual(Double(try GlobeDesign(style, device: device).info.yc), style.rise, accuracy: 0.01) }
+            var words = StoryWords()
+            words.style = style
+            let book = StoryBook(months: months(), words: words)
+            for height in [16.0 / 9, 2622.0 / 1206, 2868.0 / 1320] {
+                let stage = StoryStage(book: book, height: height), globe = stage.place(at: 1)
+                for (i, page) in book.pages.enumerated() {
+                    let hung = stage.ornaments(of: page).map(\.hung), flakes = stage.flakes(page: i + 1, t: 0).map(\.hung), all = hung + flakes
+                    XCTAssertGreaterThanOrEqual(flakes.count, 1, "\(style) \(height) \(page.month)")
+                    for (n, a) in all.enumerated() {
+                        let place = "\(style) \(height) month \(page.month), \(n)"
+                        XCTAssertLessThan(abs(a.x) + a.r, 0.5, place)
+                        XCTAssertGreaterThan(hypot(a.x - globe.x, a.y - globe.y), globe.r + a.r, place + ": clear of the glass")
+                        for b in all.dropFirst(n + 1) {
+                            XCTAssertGreaterThan(hypot(a.x - b.x, a.y - b.y), a.r + b.r + 0.02, place + ": room between")
+                            XCTAssertGreaterThan(abs(a.x - b.x), a.y < b.y ? a.r : b.r, place + ": no thread across")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// The ornaments you tap are the ones drawn, and none covers the globe's middle.
     func testOrnamentsHangOnThePage() {
         let book = StoryBook(months: months(), words: StoryWords())
