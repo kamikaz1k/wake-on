@@ -246,7 +246,7 @@ struct StoryStage {
     /// The month's other photos. They hang still, at different depths: two under the garland, in
     /// focus, one close to the reader and one behind. Also where to tap.
     func ornaments(of page: StoryPage) -> [Ornament] {
-        let spots = [(0.350, 0.600, 0.105, 0.0, 0.0), (-0.130, 0.420, 0.092, 0.0, 0.0), (-0.362, 0.655, 0.130, 1.0, 0.28), (0.140, 0.340, 0.062, -1.0, 0.45)]
+        let spots = [(0.350, 0.605, 0.118, 0.0, 0.0), (-0.130, 0.425, 0.104, 0.0, 0.0), (-0.350, 0.660, 0.140, 1.0, 0.28), (0.140, 0.345, 0.074, -1.0, 0.45)]
         let side = Self.side(page.month)
         return zip(page.photos.dropFirst(), spots).enumerated().map { i, item in
             let (photo, spot) = item, n = Double(page.month * 4 + i)

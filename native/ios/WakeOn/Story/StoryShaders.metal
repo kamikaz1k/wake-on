@@ -321,18 +321,16 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
                 g.rgb += light * in.extra.x * max(g.a - max(g.r, max(g.g, g.b)), 0.0) * thin;
             } else if (design == 1) {
                 // Cut crystal: each facet mirrors its own piece of this room, and lets one through.
-                // (Out of focus the baked facets alone: sixty-four of them make the same blur.)
+                // Out of focus too: the baked facets alone go to flat white patches.
                 float on = smoothstep(0.03, 0.10, l.g + l.b), room = 1 - smoothstep(0.25, 0.5, l.r);   // not over the photo, and no glare on its window
-                g.rgb *= mix(0.2, mix(1.0, places > 1 ? 0.9 : 0.7, on), room);
-                if (places == 1) {
-                    float2 n = l.gb * 2 - 1; float nz = sqrt(max(1 - dot(n, n), 0.0)), fresnel = 0.05 + 0.95 * pow(1 - nz, 5.0);
-                    float3 mirrored = roomLight(rooms, turned(float3(2 * nz * n + 0.3 * float2(q.x, -q.y), 2 * nz * nz - 1), in.look.x, turn), row);
-                    // What comes through is bent, and its colours part: it's that which makes cut glass flash.
-                    float3 back = float3(-1.5 * n + 0.5 * float2(q.x, -q.y), -0.55), through;
-                    for (int k = 0; k < 3; k++) through[k] = roomLight(rooms, turned(back + float3((k - 1) * 0.09 * n, 0), in.look.x, -1.2 * turn), row)[k];
-                    g.rgb += on * in.color.a * min(fresnel * mirrored + 0.26 * through * through * room, 1.6);
-                    g.rgb = min(g.rgb, g.a * 1.0);
-                }
+                g.rgb *= mix(0.2, mix(1.0, 0.7, on), room);
+                float2 n = l.gb * 2 - 1; float nz = sqrt(max(1 - dot(n, n), 0.0)), fresnel = 0.05 + 0.95 * pow(1 - nz, 5.0);
+                float3 mirrored = roomLight(rooms, turned(float3(2 * nz * n + 0.3 * float2(q.x, -q.y), 2 * nz * nz - 1), in.look.x, turn), row);
+                // What comes through is bent, and its colours part: it's that which makes cut glass flash.
+                float3 back = float3(-1.5 * n + 0.5 * float2(q.x, -q.y), -0.55), through;
+                for (int k = 0; k < 3; k++) through[k] = roomLight(rooms, turned(back + float3((k - 1) * 0.09 * n, 0), in.look.x, -1.2 * turn), row)[k];
+                g.rgb += on * in.color.a * min(fresnel * mirrored + 0.26 * through * through * room, 1.6);
+                g.rgb = min(g.rgb, g.a * 1.0);
             } else if (design == 4) {
                 // Silvered glass: the ball is drawn here, a mirror of this room, old and a little spotted.
                 float r = length(q), ball = smoothstep(1.0, 1.0 - 2.8 * fwidth(uv0.y) - 0.5 * disc.y * 2.8, r), nz = sqrt(max(1 - r * r, 0.0));
@@ -348,7 +346,7 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
             // The photo, in the light that reaches the print through whatever is before it.
             float3 picture = tex.sample(ps, (q - print.xy) / print.z * 0.5 + 0.5, level(lodPhoto)).rgb;
             g.rgb += mix(float3(0.5), picture, param) * l.r * 1.25 * in.color.a * (1 + 0.2 * in.extra.w) * g.a;
-            c += places > 1 ? asLight(g, 4) : g;
+            c += places > 1 ? asLight(g, design == 1 ? 1 : 4) : g;
         }
         c /= float(places);
         if (places > 1) c = asStored(c);
