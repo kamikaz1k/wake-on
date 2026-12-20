@@ -1,7 +1,27 @@
 # Year storybook
 
 A twelve-page book of the last twelve months, made from the phone's photos: one snow globe per
-month. Built in steps; only Debug builds show it (Settings › Year Storybook) until the pages exist.
+month. It opens from a little globe on the main screen: in the owner's builds and the simulator now,
+and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
+
+## Using it
+
+- **The way in** (`StoryEntrance`): a small globe at the bottom right of the main screen, in the
+  book's style, with snow in it. Once the book has been opened it holds the cover's photo
+  (`StoryRenderer.keepsake`, cut out by `StoryKeepsake`, kept on the phone). The pictures without a
+  photo are `Assets.xcassets/Globes`, made by `StoryTrimTests.testGlobePictures` and
+  `scripts/globes/cutout.swift`. On iOS 18 the book grows out of it.
+- **The first time** (`StoryWelcome`): what it is and one button, then progress, then Open the Book.
+  After that the globe opens the book straight away, and new photos are looked for behind it.
+- **Tapping plays, holding changes**, so showing the book to someone never opens an editor. Tap an
+  ornament to trade it with the globe's photo, tap elsewhere for snow. Hold the globe for another
+  photo, an ornament for what it hangs in, the words to write them. The Edit menu has the same, for
+  this page and for the whole book.
+- **Trying photos on** works for every month and the cover alike (`StoryCoverView`): they show in
+  the globe, and nothing changes until Use. The new photo takes the old one's place and the other
+  ornaments stay as they are (`StoryWords.follow`).
+- **The button in the middle** says which page it is and goes to any other.
+- **Three tips** (TipKit, `StoryTips`) say this once, one at a time, over the stand.
 
 ## The book
 
@@ -30,7 +50,7 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    garland, the camera going from globe to globe. `StoryArt` crops photos round faces and cuts people
    out (`VNGenerateForegroundInstanceMaskRequest`). Tapping an ornament
    puts that photo in the globe; tapping elsewhere or shaking the phone makes it snow.
-   **Globe styles (built):** the paint palette in the book changes the globe: Gold (the default),
+   **Globe styles (built):** Edit › Globe Style… changes the globe: Gold (the default),
    Walnut, Blue Enamel, Porcelain, or Winter Hills, the painted one above. The choice is saved with
    the words and used in the video. The four ornate ones are one real globe on a table
    (`GlobeScene`): 16,384 flakes (40,960 in the video) in a liquid that lags the glass, settling on
@@ -73,7 +93,7 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    of the fog alone. `story_open` and `story_clear` in the app log say how long it took and the
    slowest frame.
    **Cover photo (built):** any photo of the year can be in the cover's globe (`StoryCoverView`),
-   from the list of months or Change the Look › Cover Photo…. Both open the grid under the book's
+   by holding the globe or from Edit › Photo…. Both open the grid under the book's
    own globe, which tries on each photo that's tapped; Use keeps it, Cancel or a swipe down doesn't.
    The globe rests while the grid scrolls, and `StoryLibrary` looks photos up off the main thread.
    While the grid is up the globe is drawn at 0.6 detail or less, the sheet is solid (blurring a
@@ -92,11 +112,11 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    That's kept as a small video in Caches (three squares side by side: what's behind the people, the
    people, their outline), so it's worked out once. `StoryClipPlayer` decodes it a few frames ahead
    into the card's and the cut-out's textures, and moves the outline snow lies on. The film plays
-   them too. The page in view comes first, then its neighbours. Off in Change the Look › Live Photos
+   them too. The page in view comes first, then its neighbours. Off in Edit › Live Photos
    Move, and with Reduce Motion. Winter Hills keeps stills. A photo cropped after it was taken, a
    phone that moved too much, or people lost in many frames: it stays still (`story_clip failed`).
    **Which design (built):** a new book mixes all five on every page. Hold an ornament, or use
-   Change the Look › Ornaments…, to change that one, its month or the whole book
+   Edit › Ornaments…, to change that one, its month or the whole book
    (`StoryOrnamentsView`). Mixed is offered for a month or the book. The choice is kept by
    photo (`StoryWords.ornaments`, `allOrnaments`), so it goes with the photo to the cover and the tree.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by

@@ -376,6 +376,37 @@ final class StoryRenderer {
         return canvas.makeImage()
     }
 
+    /// The cover's globe by itself, for the main screen (`StoryKeepsake`). Nil until its photo is ready.
+    func keepsake(_ book: StoryBook) async -> CGImage? {
+        guard book.style != .classic, let photo = book.cover.first, insides[photo] != nil, let globe = kit?.design(book.style).flatMap({ design in kit.flatMap { GlobeScene(design, kit: $0, quality: .live) } }) else { return nil }
+        var still = book
+        still.moves = false
+        let width = 900, height = 1956, stage = StoryStage(book: still, height: Double(height) / Double(width))
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.format, width: width, height: height, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        guard let moment = stage.moment(at: 0), let target = device.makeTexture(descriptor: d), let canvas = StoryArt.canvas(width, height), let data = canvas.data else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        let draws = stage.draws(at: 0, t: 0, stir: 0, sinceEnd: 0) { $0 == "globe" ? 1 : 0 }.filter { $0.texture == "globe" }
+        // A few frames, for the snow to come to rest.
+        for _ in 0..<8 {
+            // The book goes on being drawn in between.
+            let shown = pictures["globe"]
+            let commands = encode(draws, to: pass, height: stage.height, globe: (moment, stage, 1.0 / 30, 0, globe))
+            pictures["globe"] = shown
+            guard let commands, !Task.isCancelled else { return nil }
+            await withCheckedContinuation { done in
+                commands.addCompletedHandler { _ in done.resume() }
+                commands.commit()
+            }
+            guard commands.status == .completed else { return nil }
+        }
+        target.getBytes(data, bytesPerRow: canvas.bytesPerRow, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        return canvas.makeImage().flatMap { StoryKeepsake.cut($0, book.style) }
+    }
+
     /// Clear, for sprites without a picture.
     private lazy var blank: MTLTexture? = {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.format, width: 1, height: 1, mipmapped: false)

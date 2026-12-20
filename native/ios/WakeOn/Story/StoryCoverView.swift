@@ -1,14 +1,16 @@
 import SwiftUI
 
-/// What the cover's globe could show: a photo, or the one it has when nobody picks.
+/// What a globe could show: a photo, or (the cover) the one it has when nobody picks.
 enum StoryCoverPick: Equatable { case photo(String), usual }
 
-/// Chooses the photo in the cover's globe, from the whole year and not only the book. It's under
-/// the open book's globe, which shows each one as it's tapped. Nothing changes until it's used.
+/// Chooses the photo in a globe: a month's from that month, the cover's from the whole year, and not
+/// only from the book. It's under the open book's globe, which shows each one as it's tapped. Nothing changes until it's used.
 struct StoryCoverView: View {
     /// The one in the globe now.
     let shown: String?
     @Binding var trying: StoryCoverPick?
+    /// The month whose globe it is; nil for the cover.
+    let month: StoryPage?
     let use: () -> Void
     /// Whether the grid is on its way, for whoever draws behind it.
     let scrolling: (Bool) -> Void
@@ -16,8 +18,9 @@ struct StoryCoverView: View {
     @State private var months: [StoryMonthPhotos] = []
     @Environment(\.dismiss) private var dismiss
 
-    init(months: [StoryPicker.Month], shown: String?, trying: Binding<StoryCoverPick?>, scrolling: @escaping (Bool) -> Void, use: @escaping () -> Void) {
-        (self.shown, _trying, self.scrolling, self.use, year) = (shown, trying, scrolling, use, months)
+    init(months: [StoryPicker.Month], month: StoryPage?, shown: String?, trying: Binding<StoryCoverPick?>, scrolling: @escaping (Bool) -> Void, use: @escaping () -> Void) {
+        (self.month, self.shown, _trying, self.scrolling, self.use) = (month, shown, trying, scrolling, use)
+        year = month.map { page in months.filter { $0.start == page.start } } ?? months
     }
 
     var body: some View {
@@ -33,11 +36,13 @@ struct StoryCoverView: View {
                                         .accessibilityIdentifier("story-cover-photo")
                                 }
                             } header: {
-                                Text(month.start.formatted(.dateTime.month(.wide).year()))
-                                    .font(.headline)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal).padding(.vertical, 6)
-                                    .background(Color(.systemBackground))
+                                if self.month == nil {
+                                    Text(month.start.formatted(.dateTime.month(.wide).year()))
+                                        .font(.headline)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal).padding(.vertical, 6)
+                                        .background(Color(.systemBackground))
+                                }
                             }
                         }
                     }
@@ -50,15 +55,17 @@ struct StoryCoverView: View {
                     Task { scroll.scrollTo(shown, anchor: .center) }
                 }
             }
-            .navigationTitle("Cover Photo")
+            .navigationTitle(month.map { "Photo for \($0.name)" } ?? "Cover Photo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("story-cover-cancel") }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Use") { use() }.disabled(trying == nil).accessibilityIdentifier("story-cover-use")
                 }
-                ToolbarItem(placement: .secondaryAction) {
-                    Button("Show the Suggested One", systemImage: "arrow.uturn.backward") { trying = .usual }.accessibilityIdentifier("story-cover-reset")
+                if month == nil {
+                    ToolbarItem(placement: .secondaryAction) {
+                        Button("Show the Suggested One", systemImage: "arrow.uturn.backward") { trying = .usual }.accessibilityIdentifier("story-cover-reset")
+                    }
                 }
             }
         }

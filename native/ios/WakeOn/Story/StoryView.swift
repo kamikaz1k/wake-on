@@ -1,117 +1,75 @@
 import Photos
 import SwiftUI
 
-/// The storybook's first step: the year's photos, five a month, chosen on the phone. Tap one to
-/// see it larger, look through the rest of its month, and choose another. Then open the book (`StoryBookView`).
-struct StoryView: View {
+/// Every photo in the book, five a month. Tap one to see it larger, look through the rest of its
+/// month, and choose another. New ones are looked for while the book is open (`StoryScanner`).
+struct StoryPhotosView: View {
+    /// The month to start at.
+    let month: Date?
     @ObservedObject private var scanner = StoryScanner.shared
     @State private var selected: StorySelection?
-    @State private var reading = false
-    @State private var covering = false
-    @State private var words = StoryWords.load()
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        List {
-            switch scanner.state {
-            case .idle:
-                Section {
-                    Button("Find This Year’s Photos") { scanner.start() }
-                        .accessibilityIdentifier("story-scan")
-                } footer: {
-                    Text("\(Agent.name) looks through the last twelve months of your photos and picks the best moments of each month. This happens on your iPhone; no photos are uploaded. The first time can take several minutes, so keep \(Agent.name) open.")
-                }
-            case .denied:
-                Section {
-                    Button("Open Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                    }
-                } footer: {
-                    Text("\(Agent.name) needs access to your photos to make a storybook.")
-                }
-            case let .scanning(done, total):
-                Section {
-                    ProgressView(value: Double(done), total: Double(max(total, 1))) {
-                        Text("Looking through your year")
-                    } currentValueLabel: {
-                        Text("\(done) of \(total) photos").monospacedDigit()
-                    }
-                    Button("Stop") { scanner.stop() }
-                } footer: {
-                    Text("Keep \(Agent.name) open. If it stops, it carries on from here next time.")
-                }
-            case .ready:
-                if scanner.limited {
-                    Section { } footer: {
-                        Text("\(Agent.name) can only see the photos you shared with it. Allow all photos in Settings › Apps › \(Agent.name) to use the whole year.")
-                    }
-                }
-            }
-            if scanner.months.contains(where: { !$0.picks.isEmpty }) {
-                Section {
-                    Button("Open the Book", systemImage: "book") { reading = true }
-                        .accessibilityIdentifier("story-open")
-                    Button { covering = true } label: {
-                        LabeledContent {
-                            if let id = StoryBook(months: scanner.months, words: words).cover.first {
-                                StoryImage(id: id, side: 200).scaledToFill().frame(width: 44, height: 44).clipShape(.circle).id(id)
+        NavigationStack {
+            ScrollViewReader { scroll in
+                List {
+                    switch scanner.state {
+                    case let .scanning(done, total):
+                        Section {
+                            ProgressView(value: Double(done), total: Double(max(total, 1))) {
+                                Text("Looking for new photos")
+                            } currentValueLabel: {
+                                Text("\(done) of \(total)").monospacedDigit()
                             }
-                        } label: {
-                            Label("Cover Photo", systemImage: "snowflake")
+                        }
+                    case .denied:
+                        Section {
+                            Button("Open Settings") { URL(string: UIApplication.openSettingsURLString).map { UIApplication.shared.open($0) } }
+                        } footer: {
+                            Text("\(Agent.name) needs access to your photos to make a storybook.")
+                        }
+                    default:
+                        if scanner.limited {
+                            Section { } footer: {
+                                Text("\(Agent.name) can only see the photos you shared with it. Allow all photos in Settings › Apps › \(Agent.name) to use the whole year.")
+                            }
                         }
                     }
-                    .accessibilityIdentifier("story-cover")
-                }
-            }
-            // Saved picks stay up while new photos are looked at.
-            ForEach(scanner.months) { month in
-                Section {
-                    if month.picks.isEmpty, scanner.all(in: month).isEmpty {
-                        Text("No photos").foregroundStyle(.secondary)
-                    } else {
-                        picks(month)
+                    ForEach(scanner.months) { month in
+                        Section {
+                            if month.picks.isEmpty, scanner.all(in: month).isEmpty {
+                                Text("No photos").foregroundStyle(.secondary)
+                            } else {
+                                picks(month)
+                            }
+                        } header: {
+                            Text(month.start.formatted(.dateTime.month(.wide).year()))
+                        } footer: {
+                            if !month.picks.isEmpty { Text("Picked from \(month.total)") }
+                        }
+                        .id(month.start)
                     }
-                } header: {
-                    Text(month.start.formatted(.dateTime.month(.wide).year()))
-                } footer: {
-                    if !month.picks.isEmpty { Text("Picked from \(month.total)") }
                 }
+                .onAppear { if let month { scroll.scrollTo(month, anchor: .center) } }
             }
-        }
-        .animation(.default, value: scanner.months)
-        .navigationTitle("Year Storybook")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if scanner.state == .ready {
-                Menu("More", systemImage: "ellipsis") {
-                    Button("Look for New Photos", systemImage: "arrow.clockwise") { scanner.start() }
-                    Button("Undo All Changes", systemImage: "arrow.uturn.backward") { scanner.undoChanges() }
-                        .disabled(!scanner.hasChanges)
+            .animation(.default, value: scanner.months)
+            .navigationTitle("All Photos")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu("More", systemImage: "ellipsis") {
+                        Button("Look for New Photos", systemImage: "arrow.clockwise") { scanner.start() }
+                        Button("Undo All Changes", systemImage: "arrow.uturn.backward") { scanner.undoChanges() }
+                            .disabled(!scanner.hasChanges)
+                    }
+                    .disabled(scanner.state != .ready)
                 }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("story-photos-done") }
             }
+            .sheet(item: $selected) { StoryMonthSheet($0) }
         }
-        .sheet(item: $selected) { StoryMonthSheet($0) }
-        .onChange(of: words) { words.save() }
-        // The open book changes them too.
-        .onChange(of: reading) { words = .load() }
-        .onChange(of: covering) { words = .load() }
-        .fullScreenCover(isPresented: $reading) { StoryBookView(months: scanner.months) }
-        // Chosen where it can be seen: in the globe.
-        .fullScreenCover(isPresented: $covering) { StoryBookView(months: scanner.months, onlyCover: true) }
-        #if DEBUG
-        .onChange(of: scanner.state) { _, state in
-            if state == .ready, ProcessInfo.processInfo.arguments.contains("-story-page") { reading = true }
-        }
-        #endif
-        .onAppear { UIApplication.shared.isIdleTimerDisabled = scanning }
-        .onChange(of: scanning) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
-        .task { scanner.open() }
-        #if DEBUG
-        .task { if ProcessInfo.processInfo.arguments.contains("-story-scan") { scanner.start() } }
-        #endif
     }
-
-    private var scanning: Bool { if case .scanning = scanner.state { true } else { false } }
 
     private func picks(_ month: StoryPicker.Month) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {

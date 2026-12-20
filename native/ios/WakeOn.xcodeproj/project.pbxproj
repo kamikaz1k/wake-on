@@ -1416,6 +1416,17 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>4DD06EA35AF75969A238F8C0</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryGlobesView.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>4DE937AE9C915F3BFDF86A58</key>
 		<dict>
 			<key>fileRef</key>
@@ -1943,6 +1954,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>609FE912D90CEB92B9B6626B</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryTips.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>60A3508D9209F6BB16CE4484</key>
 		<dict>
 			<key>isa</key>
@@ -2154,6 +2176,13 @@
 			<string>ChatLab/PlainRenderer.swift</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
+		</dict>
+		<key>696E0CD6C7749D535ADC886A</key>
+		<dict>
+			<key>fileRef</key>
+			<string>763391CBF5B41DC5ECBC417D</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>69829DD9579F442FB3CB4ACE</key>
 		<dict>
@@ -2424,6 +2453,17 @@
 			<string>sourcecode.swift</string>
 			<key>path</key>
 			<string>ChatLab/LabLibraries.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>763391CBF5B41DC5ECBC417D</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryDoor.swift</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
@@ -3828,7 +3868,9 @@
 				<string>2E0FAB8CB86ABE8CFC909B28</string>
 				<string>90637FB024A6868B13ADD719</string>
 				<string>5463DEA774A10084FD1235F9</string>
+				<string>696E0CD6C7749D535ADC886A</string>
 				<string>DCC7FBEB793189C48F9BDFC9</string>
+				<string>DC1E406545ADA576C0788D56</string>
 				<string>A9B6C99F5061031FDC7BBF7C</string>
 				<string>3E3BA28A35EB1C6915304584</string>
 				<string>C30F1A4688D5E2EC2A62552A</string>
@@ -3837,6 +3879,7 @@
 				<string>6F18B041784D58E1A6B228DE</string>
 				<string>427E2B07339E51885FA1F570</string>
 				<string>22FE5C2A37755A9978242F48</string>
+				<string>D99A6C56D3D6B0D6B1DFA73E</string>
 				<string>D2B078C8EAD8D15AE0F7CCBE</string>
 				<string>ED99ADF2A0D125BFE54A32EF</string>
 				<string>97796C09FF158D513ADA61DF</string>
@@ -4347,6 +4390,13 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>D99A6C56D3D6B0D6B1DFA73E</key>
+		<dict>
+			<key>fileRef</key>
+			<string>609FE912D90CEB92B9B6626B</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>D9C92472F248312173947DD4</key>
 		<dict>
 			<key>isa</key>
@@ -4404,6 +4454,13 @@
 			<string>ChatUI/ChatTranscriptView.swift</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
+		</dict>
+		<key>DC1E406545ADA576C0788D56</key>
+		<dict>
+			<key>fileRef</key>
+			<string>4DD06EA35AF75969A238F8C0</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>DC46E0EDFBDFAE7278098891</key>
 		<dict>
@@ -4492,7 +4549,9 @@
 				<string>FB1C8A9CAA1879DACA64C843</string>
 				<string>243F3BB53E914D74F09F9ABA</string>
 				<string>F453EEEB18F9C179E6E9840A</string>
+				<string>763391CBF5B41DC5ECBC417D</string>
 				<string>97261B9188E0DEB3E9B615E8</string>
+				<string>4DD06EA35AF75969A238F8C0</string>
 				<string>804648DC4AF20130405245B7</string>
 				<string>3BC028DCA2A8081B558F3D18</string>
 				<string>64C3BAFBA7F160B8D2BD9989</string>
@@ -4501,6 +4560,7 @@
 				<string>82778DD0335590E0FFB7FE92</string>
 				<string>08724C13F03121C0CBB68E14</string>
 				<string>D5DBB7506F0908BD04AC92D9</string>
+				<string>609FE912D90CEB92B9B6626B</string>
 				<string>54FBFA2BA5AB99412738E51C</string>
 				<string>4B50FE05833B5240EA5ED06B</string>
 				<string>3DAC6327C1B1DA5F484DBFC3</string>

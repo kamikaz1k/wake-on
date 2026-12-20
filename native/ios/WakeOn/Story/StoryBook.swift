@@ -80,6 +80,14 @@ struct StoryBook: Equatable {
         designs = mixed.reduce(into: [:]) { $0[$1.key] = words.ornaments[$1.key] ?? words.allOrnaments ?? $1.value }
     }
 
+    /// The book with another photo in a month's globe, to see it there. One that hangs on the page trades places.
+    func trying(_ photo: String, on page: StoryPage) -> StoryBook {
+        guard let i = pages.firstIndex(where: { $0.start == page.start }) else { return self }
+        var book = self
+        if let hung = book.pages[i].photos.firstIndex(of: photo) { book.pages[i].photos.swapAt(0, hung) } else { book.pages[i].photos[0] = photo }
+        return book
+    }
+
     func design(_ photo: String) -> OrnamentDesign { designs[photo] ?? .glass }
 
     /// The photos that hang on a page: the one in its globe too, as it may come out. On the last
@@ -153,6 +161,29 @@ struct StoryWords: Codable, Equatable {
         if let i = photos.firstIndex(of: photo) { photos.swapAt(0, i) } else if photos.isEmpty { photos = [photo] } else { photos[0] = photo }
         cover = [photo] + photos.dropFirst().filter(inBook.contains)
         cover += book.pages.map(\.main).filter { !cover.contains($0) }.prefix(max(book.cover.count - cover.count, 0))
+    }
+
+    /// A photo in the book was exchanged for another of its month: the new one takes its place, in
+    /// the globe or on its thread, instead of joining the end.
+    mutating func follow(from before: [StoryPicker.Month], to after: [StoryPicker.Month]) {
+        let book = StoryBook(months: before, words: self)
+        for month in after {
+            guard let page = book.pages.first(where: { $0.start == month.start }) else { continue }
+            let now = Set(month.picks.map(\.id)), gone = page.photos.filter { !now.contains($0) }, came = now.subtracting(page.photos)
+            let key = Self.key(page.start)
+            // Not again, when it was followed as it happened.
+            guard gone.count == 1, came.count == 1, let old = gone.first, let new = came.first, orders[key]?.contains(new) != true else { continue }
+            let photos = page.photos.map { $0 == old ? new : $0 }
+            mains[key] = photos[0]
+            orders[key] = photos
+            // The mix goes by how good each photo is, which has just changed: what hangs on the page stays as it is.
+            if allOrnaments == nil {
+                for photo in page.photos where photo != old { ornaments[photo] = book.design(photo) }
+                ornaments[new] = book.design(old)
+            }
+            // One the user put on the cover themselves stays there.
+            if !cover.contains(new), old != coverPick { cover = cover.map { $0 == old ? new : $0 } }
+        }
     }
 
     /// Hangs these photos in a design; nil is a mix.

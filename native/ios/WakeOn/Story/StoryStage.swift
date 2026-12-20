@@ -150,6 +150,15 @@ struct StoryStage {
         return (0, 0.59 - book.style.rise * r, r)
     }
 
+    /// What's at a point of a page (in screen widths from the middle), besides its ornaments.
+    func part(at point: (x: Double, y: Double), page: Int) -> StoryPlayer.Part? {
+        if page < book.count - 1 {
+            let ball = place(at: Double(page))
+            if hypot(point.x - ball.x, point.y - ball.y) < ball.r { return .globe }
+        }
+        return abs(point.x) < 0.46 && abs(point.y - textY) < 0.08 ? .words : nil
+    }
+
     private func room(at position: Double, _ moment: Moment, t: Double, sinceEnd: Double, shown: (String) -> Double) -> [StoryDraw] {
         // The tree outside, only when it can be seen.
         var out = moment.alpha < 1 ? hills(at: position, t: t, stir: 0, sinceEnd: sinceEnd, shown: shown, only: book.count - 1) : []

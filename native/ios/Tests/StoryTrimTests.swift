@@ -166,6 +166,35 @@ final class StoryTrimTests: XCTestCase {
         }
     }
 
+    /// The pictures of the globes by themselves (Assets.xcassets/Globes): `TRIM_OUT` saves each on its
+    /// table without a photo, and scripts/globes/cutout.swift cuts it out.
+    func testGlobePictures() async throws {
+        try XCTSkipUnless(saving, "only makes pictures")
+        for style in GlobeStyle.allCases {
+            let (renderer, book, globe) = try await ready(style), w = 1320, h = Int((Double(w) * Self.phone).rounded())
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: w, height: h, mipmapped: false)
+            d.usage = [.renderTarget, .shaderRead]
+            let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: d)), stage = StoryStage(book: book, height: Self.phone)
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].storeAction = .store
+            var moment = stage.moment(at: 0)
+            moment?.turn = GlobeTurn(yaw: 0, sway: 0, mist: 0, clear: 0)
+            let draws = stage.draws(at: style == .classic ? 12 : 0, t: 43, stir: 0, sinceEnd: -1) { $0 == "globe" || $0 == "plate-12" ? 1 : 0 }
+                .filter { style == .classic || $0.texture == "globe" }
+            for _ in 0..<(style == .classic ? 1 : 12) {
+                let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: Self.phone, globe: moment.map { ($0, stage, 1.0 / 30, 0, globe) }))
+                commands.commit()
+                commands.waitUntilCompleted()
+                XCTAssertNil(commands.error)
+            }
+            let canvas = try XCTUnwrap(StoryArt.canvas(w, h)), data = try XCTUnwrap(canvas.data)
+            target.getBytes(data, bytesPerRow: canvas.bytesPerRow, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            try UIImage(cgImage: XCTUnwrap(canvas.makeImage())).pngData()?.write(to: URL(fileURLWithPath: XCTUnwrap(env["TRIM_OUT"])).appendingPathComponent("globe-\(style.rawValue).png"))
+        }
+    }
+
     /// The tree's lights come on from the bottom up, then the star, then the letter.
     func testTheTreeLightsUp() async throws {
         let (renderer, book, globe) = try await ready(.classic), last = Double(book.count - 1)

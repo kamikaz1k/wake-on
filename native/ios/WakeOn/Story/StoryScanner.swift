@@ -51,18 +51,19 @@ final class StoryScanner: ObservableObject {
         }
     }
 
-    /// Shows the saved picks, then looks at what's new. Does nothing before the first scan.
-    func open() {
-        guard task == nil, state == .idle else { return }
-        task = Task {
-            await restore()
-            if state == .ready { await scan() }
-            task = nil
-        }
+    /// Shows the saved picks, then looks at what's new behind them, once while the app is open. Only
+    /// restores before the first scan. True when there are picks to make a book of.
+    func enter() async -> Bool {
+        await restore()
+        let made = months.contains { !$0.picks.isEmpty }
+        if made, !looked { start() }
+        return made
     }
+    private var looked = false
 
     func start() {
         guard task == nil else { return }
+        looked = true
         task = Task {
             await restore()
             await scan()

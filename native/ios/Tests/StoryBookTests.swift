@@ -31,6 +31,92 @@ final class StoryBookTests: XCTestCase {
         XCTAssertEqual(StoryBook(months: months, words: words).pages[2].main, "m2p0")
     }
 
+    /// Exchanging a photo changes that one only: where the others are, and what they hang in, stays.
+    func testAnExchangedPhotoTakesTheOthersPlace() {
+        var before = months()
+        before[2].candidates.append(StoryPhoto(id: "new", date: before[2].start))
+        var after = before, words = StoryWords()
+        words.swap(StoryBook(months: before, words: words).pages[2], ornament: 2)
+        let book = StoryBook(months: before, words: words), page = book.pages[2]
+        for old in [page.main, page.photos[3]] {
+            // As the scanner does it: a chosen photo goes first.
+            after[2].candidates = [StoryPhoto(id: "new", date: before[2].start)] + before[2].candidates.filter { $0.id != old && $0.id != "new" }
+            var followed = words
+            followed.follow(from: before, to: after)
+            let now = StoryBook(months: after, words: followed)
+            XCTAssertEqual(now.pages[2].photos, page.photos.map { $0 == old ? "new" : $0 })
+            XCTAssertEqual(now.pages[2].photos.map(now.design), page.photos.map(book.design))
+            let once = followed
+            followed.follow(from: before, to: after)
+            XCTAssertEqual(followed, once, "following it twice changes nothing")
+        }
+        // New photos found in a scan come in as usual.
+        var none = words
+        none.follow(from: before, to: before)
+        XCTAssertEqual(none, words)
+    }
+
+    func testAPhotoIsTriedInAMonthsGlobe() {
+        let book = StoryBook(months: months(), words: StoryWords()), page = book.pages[4]
+        XCTAssertEqual(book.trying("another", on: page).pages[4].photos, ["another"] + page.photos.dropFirst())
+        XCTAssertEqual(Set(book.trying(page.photos[2], on: page).pages[4].photos), Set(page.photos), "one on the page trades places")
+        XCTAssertEqual(book.trying(page.photos[2], on: page).pages[4].main, page.photos[2])
+        XCTAssertEqual(book.trying("another", on: page).pages[5], book.pages[5])
+    }
+
+    /// Christmas Eve by the phone's own clock; the owner's builds have it already.
+    func testItOpensOnChristmasEve() throws {
+        for zone in ["America/Toronto", "Asia/Tokyo", "Pacific/Honolulu"] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = try XCTUnwrap(TimeZone(identifier: zone))
+            let eve = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24)))
+            XCTAssertFalse(StoryGate.isOpen(eve.addingTimeInterval(-1), mine: false, calendar: calendar), zone)
+            XCTAssertTrue(StoryGate.isOpen(eve, mine: false, calendar: calendar), zone)
+            XCTAssertTrue(StoryGate.isOpen(eve.addingTimeInterval(40 * 86400), mine: false, calendar: calendar), "and stays")
+            XCTAssertTrue(StoryGate.isOpen(eve.addingTimeInterval(-9 * 86400), mine: true, calendar: calendar))
+            // A phone set to another calendar counts other years.
+            var buddhist = Calendar(identifier: .buddhist)
+            buddhist.timeZone = calendar.timeZone
+            XCTAssertFalse(StoryGate.isOpen(eve.addingTimeInterval(-1), mine: false, calendar: buddhist))
+        }
+    }
+
+    /// Holding the globe or the words changes them; beside them there's nothing to hold.
+    func testWhatCanBeHeld() {
+        for style in GlobeStyle.allCases {
+            var words = StoryWords()
+            words.style = style
+            let book = StoryBook(months: months(), words: words), stage = StoryStage(book: book, height: 2868.0 / 1320)
+            for page in [0, 5] {
+                let ball = stage.place(at: Double(page))
+                XCTAssertEqual(stage.part(at: (ball.x, ball.y), page: page), .globe, "\(style)")
+                XCTAssertEqual(stage.part(at: (0, 0.80), page: page), .words, "\(style)")
+                XCTAssertNil(stage.part(at: (0.47, 0.5), page: page), "\(style)")
+            }
+            XCTAssertNil(stage.part(at: (0, 0.1), page: book.count - 1), "the tree isn't a globe")
+            XCTAssertEqual(stage.part(at: (0, 0.80), page: book.count - 1), .words)
+        }
+    }
+
+    /// The globe on the main screen: the page's globe in the outline of the picture that ships.
+    func testTheGlobeIsCutFromItsPage() throws {
+        let page = try XCTUnwrap(StoryArt.canvas(900, 1956))
+        page.setFillColor(red: 1, green: 0, blue: 0, alpha: 1)
+        page.fill(CGRect(x: 0, y: 0, width: 900, height: 1956))
+        let image = try XCTUnwrap(page.makeImage())
+        for style in GlobeStyle.allCases {
+            let cut = try XCTUnwrap(StoryKeepsake.cut(image, style), "\(style) has its picture"), w = cut.width, h = cut.height
+            XCTAssertEqual(Double(w) / Double(h), StoryKeepsake.shape, accuracy: 0.005)
+            let canvas = try XCTUnwrap(StoryArt.canvas(w, h)), data = try XCTUnwrap(canvas.data).assumingMemoryBound(to: UInt8.self)
+            canvas.draw(cut, in: CGRect(x: 0, y: 0, width: w, height: h))
+            func alpha(_ x: Double, _ y: Double) -> UInt8 { data[Int(y * Double(w)) * canvas.bytesPerRow + Int(x * Double(w)) * 4 + 3] }
+            let ball = StoryKeepsake.ball(style)
+            for (x, y, seen) in [(0.5, ball.y, true), (0.5 - ball.r * 0.93, ball.y, true), (0.5, ball.y - ball.r * 0.93, true), (0.5, ball.y - ball.r * 1.06, false), (0.01, ball.y - ball.r, false), (0.99, ball.y - ball.r, false)] where y > 0 {
+                XCTAssertEqual(alpha(x, y) > 128, seen, "\(style) \(x) \(y)")
+            }
+        }
+    }
+
     func testWordsAreKept() {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: file) }

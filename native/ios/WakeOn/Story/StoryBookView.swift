@@ -3,17 +3,20 @@ import CoreMotion
 import MetalKit
 import SwiftUI
 
-/// The finished book, full screen. Swipe to walk along it, tap an ornament to put it in the
-/// globe, hold one to change what it hangs in, shake the phone to make it snow, change the words, and share it as a video.
+/// The finished book, full screen. Tapping plays with it and holding changes it: swipe to walk along
+/// it, tap an ornament to put it in the globe, shake the phone to make it snow; hold the globe for
+/// another photo, an ornament for what it hangs in, the words to write them.
 struct StoryBookView: View {
     let months: [StoryPicker.Month]
-    /// Opened to choose the cover's photo, and closed again after.
-    var onlyCover = false
     @State private var words = StoryWords.load()
-    /// Seen in the cover's globe, but not chosen yet.
+    /// Seen in the globe, but not chosen yet.
     @State private var trying: StoryCoverPick?
     @State private var player = StoryPlayer()
     @State private var editing = false
+    /// The month whose globe gets another photo; nil for the cover.
+    @State private var trier: StoryPage?
+    @State private var browsing = false
+    @State private var styling = false
     @State private var filming = false
     @State private var choosing = false
     @State private var covering = false
@@ -30,17 +33,31 @@ struct StoryBookView: View {
 
     private var book: StoryBook { StoryBook(months: months, words: words) }
     /// With what's being tried on.
-    private var tried: StoryWords {
-        guard let trying else { return words }
+    private var tried: StoryBook {
+        guard let trying else { return book }
+        if let trier { if case let .photo(id) = trying { return book.trying(id, on: trier) } else { return book } }
+        return StoryBook(months: months, words: covered(trying))
+    }
+    private func covered(_ pick: StoryCoverPick) -> StoryWords {
         var words = words
-        if case let .photo(id) = trying { words.putOnCover(id, book: book) } else { words.putOnCover(nil, book: book) }
+        if case let .photo(id) = pick { words.putOnCover(id, book: book) } else { words.putOnCover(nil, book: book) }
         return words
+    }
+    /// Puts what was tried in the book.
+    private func use() {
+        guard let trying else { return }
+        guard let page = trier else { return words = covered(trying) }
+        guard case let .photo(id) = trying, id != page.main else { return }
+        if let hung = page.photos.firstIndex(of: id) { return words.swap(page, ornament: hung - 1) }
+        guard let month = months.first(where: { $0.start == page.start }), let new = StoryScanner.shared.all(in: month).first(where: { $0.id == id }) else { return }
+        StoryScanner.shared.use(new, insteadOf: month.candidates.first { $0.id == page.main })
+        words.follow(from: months, to: StoryScanner.shared.months)
     }
 
     var body: some View {
         NavigationStack {
             GeometryReader { proxy in
-                StoryMetalView(player: player, paused: scenePhase != .active || filming || editing, calm: covering || choosing, still: reduceMotion)
+                StoryMetalView(player: player, paused: scenePhase != .active || filming || editing || browsing, calm: covering || choosing || styling, still: reduceMotion)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 8)
                         .onChanged { player.drag($0.translation.width / proxy.size.width) }
@@ -62,16 +79,31 @@ struct StoryBookView: View {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("story-close")
                     Spacer()
-                    Menu("Change the Look", systemImage: "paintpalette") {
-                        Button("Ornaments…", systemImage: "circle.hexagongrid") { held = nil; choosing = true }.accessibilityIdentifier("story-ornaments")
-                        Button("Cover Photo…", systemImage: "photo") { player.turn(-player.page); covering = true }.accessibilityIdentifier("story-cover")
-                        Toggle("Live Photos Move", systemImage: "livephoto", isOn: $words.moves)
-                        Picker("Globe", selection: $words.style) {
-                            ForEach(GlobeStyle.allCases) { Text($0.name).tag($0) }
+                    Menu {
+                        Picker("Go to", selection: Binding { player.page } set: { player.turn($0 - player.page) }) {
+                            ForEach(0..<book.count, id: \.self) { Text(name($0)).tag($0) }
+                        }
+                    } label: {
+                        Text(name(player.page)).contentTransition(.opacity)
+                    }
+                    .accessibilityLabel("Page, \(name(player.page))")
+                    .accessibilityIdentifier("story-pages")
+                    Spacer()
+                    Menu("Edit", systemImage: "pencil") {
+                        Section(name(player.page)) {
+                            if !player.atEnd { Button("Photo…", systemImage: "photo") { changePhoto() }.accessibilityIdentifier("story-cover") }
+                            Button("Words…", systemImage: "text.quote") { editing = true }.accessibilityIdentifier("story-words")
+                            Button("Ornaments…", systemImage: "circle.hexagongrid") { held = nil; choosing = true }.accessibilityIdentifier("story-ornaments")
+                        }
+                        Section("Whole Book") {
+                            Button("Globe Style…", systemImage: "snowflake") { styling = true }.accessibilityIdentifier("story-style")
+                            Button("All Photos…", systemImage: "photo.on.rectangle.angled") { browsing = true }.accessibilityIdentifier("story-photos")
+                            Toggle("Live Photos Move", systemImage: "livephoto", isOn: $words.moves)
                         }
                     }
-                    .accessibilityIdentifier("story-style")
-                    Button("Change the Words", systemImage: "pencil") { editing = true }.accessibilityIdentifier("story-words")
+                    // From the top down, whichever way the menu opens.
+                    .menuOrder(.fixed)
+                    .accessibilityIdentifier("story-edit")
                     Button("Share as a Video", systemImage: "square.and.arrow.up") { filming = true }.accessibilityIdentifier("story-share")
                 }
             }
@@ -80,9 +112,10 @@ struct StoryBookView: View {
             .toolbar(.hidden, for: .navigationBar)
             .statusBarHidden()
         }
+        .overlay { StoryTipsView(ready: player.cleared) }
         .presentationBackground(StoryStorm.sky)
         .task {
-            if onlyCover { covering = true }
+            StoryTips.begin()
             await player.open(book)
             #if DEBUG
             // `-story-film`: make the video straight away.
@@ -93,36 +126,71 @@ struct StoryBookView: View {
             words.save()
             player.change(to: book)
         }
-        .onChange(of: trying) { player.change(to: StoryBook(months: months, words: tried)) }
+        // Photos were exchanged, or new ones found.
+        .onChange(of: months) { before, after in
+            words.follow(from: before, to: after)
+            player.change(to: StoryBook(months: after, words: words))
+        }
+        // A picture of the cover for the main screen, once it stands still.
+        .task(id: "\(words.style.rawValue) \(book.cover.first ?? "") \(player.cleared)") {
+            guard player.cleared, (try? await Task.sleep(for: .seconds(3))) != nil else { return }
+            if let picture = await player.renderer?.keepsake(book) { StoryKeepsake.save(picture, words.style) }
+        }
+        .onChange(of: trying) { player.change(to: tried) }
         .onChange(of: covering) {
             guard !covering else { return }
             trying = nil
-            if onlyCover { dismiss() }
         }
         .onAppear { player.watchForShakes(true) }
         .onDisappear { player.watchForShakes(false) }
-        .onChange(of: player.page) { held = nil }
+        .onChange(of: player.page) { held = nil; StoryTips.turn.invalidate(reason: .actionPerformed) }
         .sheet(isPresented: $choosing) {
             StoryOrnamentsView(words: $words, book: book, page: player.page, photo: held, renderer: player.renderer)
                 .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
         .sheet(isPresented: $covering) {
-            StoryCoverView(months: months, shown: StoryBook(months: months, words: tried).cover.first, trying: $trying, scrolling: { player.scrolling = $0 }) {
-                words = tried
+            StoryCoverView(months: months, month: trier, shown: trier == nil ? tried.cover.first : tried.pages.first { $0.start == trier?.start }?.main, trying: $trying, scrolling: { player.scrolling = $0 }) {
+                use()
                 covering = false
             }
                 .presentationDetents([Self.under, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: Self.under))
         }
+        .sheet(isPresented: $styling) {
+            StoryGlobesView(style: $words.style)
+                .presentationDetents([Self.under])
+                .presentationBackgroundInteraction(.enabled(upThrough: Self.under))
+        }
+        .sheet(isPresented: $browsing) { StoryPhotosView(month: page?.start) }
         .sensoryFeedback(.impact(weight: .medium), trigger: heldAt)
-        .sheet(isPresented: $editing) { StoryWordsView(words: $words, book: book) }
+        .sheet(isPresented: $editing) { StoryWordsView(words: $words, book: book, page: page) }
         .sheet(isPresented: $filming) { if let renderer = player.renderer { StoryFilmSheet(book: book, renderer: renderer) } }
         .sensoryFeedback(.impact(weight: .light), trigger: player.page)
     }
 
+    /// The month in view; nil on the cover and at the tree.
+    private var page: StoryPage? { let pages = book.pages, i = player.page - 1; return pages.indices.contains(i) ? pages[i] : nil }
+    private func name(_ n: Int) -> String { let pages = book.pages; return n == 0 ? "Cover" : pages.indices.contains(n - 1) ? pages[n - 1].name : "The Tree" }
+
+    /// Another photo for the globe in view.
+    private func changePhoto() {
+        guard !player.atEnd else { return }
+        (trier, covering) = (page, true)
+    }
+
     private func hold(_ point: CGPoint, in size: CGSize) {
-        guard !player.flying, let (page, ornament) = player.ornament(at: point, in: size) else { return }
+        guard !player.flying, !choosing, !covering, !styling else { return }
+        switch player.part(at: point, in: size) {
+        case .globe: heldAt = Date(); changePhoto()
+        case .words: heldAt = Date(); editing = true
+        case let .ornament(page, ornament): hold(ornament, of: page)
+        case nil: return
+        }
+        StoryTips.change.invalidate(reason: .actionPerformed)
+    }
+
+    private func hold(_ ornament: Int, of page: Int) {
         let book = book, photos = page == 0 ? book.cover : book.pages[page - 1].photos
         guard photos.indices.contains(ornament + 1) else { return }
         (held, heldAt, choosing) = (photos[ornament + 1], Date(), true)
@@ -130,9 +198,10 @@ struct StoryBookView: View {
 
     private func tap(_ point: CGPoint, in size: CGSize) {
         // Lifted after holding one.
-        guard Date().timeIntervalSince(heldAt) > 1.5 || !choosing else { return }
+        guard Date().timeIntervalSince(heldAt) > 1.5 else { return }
         guard let (page, ornament) = player.ornament(at: point, in: size) else { return player.shake() }
         guard !player.flying else { return }
+        StoryTips.play.invalidate(reason: .actionPerformed)
         if !reduceMotion { player.bring(ornament, of: page) }
         let book = book
         if page == 0 { words.swapCover(book, ornament: ornament) } else { words.swap(book.pages[page - 1], ornament: ornament) }
@@ -165,6 +234,8 @@ final class StoryPlayer {
     /// Nothing can be seen to swipe or tap yet.
     private var hidden: Bool { storm?.covers == true }
     var storming: Bool { storm != nil }
+    /// The storm is over.
+    private(set) var cleared = false
     /// An ornament on its way into the globe. The book stays as it was until it gets there.
     private struct Trip { var page: Int, ornament: Int, photo: String? = nil, next: StoryBook? = nil, left: Double, arrived: Double? = nil }
     @ObservationIgnored private var trip: Trip?
@@ -306,6 +377,14 @@ final class StoryPlayer {
         return hit
     }
 
+    /// What can be held to change it.
+    enum Part: Equatable { case globe, words, ornament(page: Int, Int) }
+    func part(at point: CGPoint, in size: CGSize) -> Part? {
+        if let hit = ornament(at: point, in: size) { return .ornament(page: hit.page, hit.ornament) }
+        guard let book, size.width > 0, !hidden, abs(position - Double(page)) < 0.1 else { return nil }
+        return StoryStage(book: book, height: size.height / size.width).part(at: (point.x / size.width - 0.5, (point.y - size.height / 2) / size.width), page: page)
+    }
+
     /// Moves the storm the book opens in along.
     private func weather(_ dt: Double, now: Double, still: Bool) {
         guard var storm else { return }
@@ -326,6 +405,7 @@ final class StoryPlayer {
             VoiceSessionController.appLog("story_clear slowest_frame_ms=\(Int(slowest * 1000)) frames=\(frames) late=\(late)" + (cost.isEmpty ? "" : String(format: " gpu_ms=%.1f worst=%.1f", cost[cost.count / 2] * 1000, cost[cost.count * 95 / 100] * 1000)))
         }
         self.storm = storm.over ? nil : storm
+        if storm.over { cleared = true }
     }
 
     /// `still` (Reduce Motion): nothing falls or sways, and pages change at once.
@@ -451,10 +531,18 @@ private struct StoryMetalView: UIViewRepresentable {
 private struct StoryWordsView: View {
     @Binding var words: StoryWords
     let book: StoryBook
+    /// Opened at this month's line.
+    let page: StoryPage?
+    @State private var path: [Date]
     @Environment(\.dismiss) private var dismiss
 
+    init(words: Binding<StoryWords>, book: StoryBook, page: StoryPage?) {
+        (_words, self.book, self.page) = (words, book, page)
+        _path = State(initialValue: page.map { [$0.start] } ?? [])
+    }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Form {
                 Section("Cover") {
                     TextField("Title", text: $words.title)
@@ -462,9 +550,7 @@ private struct StoryWordsView: View {
                 }
                 Section("Months") {
                     ForEach(book.pages, id: \.start) { page in
-                        NavigationLink {
-                            StoryLineView(page: page, line: line(page))
-                        } label: {
+                        NavigationLink(value: page.start) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(page.name)
                                 Text(page.line).font(.subheadline).foregroundStyle(.secondary)
@@ -478,6 +564,12 @@ private struct StoryWordsView: View {
             }
             .navigationTitle("Words")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(for: Date.self) { start in
+                if let page = book.pages.first(where: { $0.start == start }) {
+                    StoryLineView(page: page, line: line(page))
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                }
+            }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
     }
