@@ -1,3 +1,4 @@
+import simd
 import Metal
 import UIKit
 import XCTest
@@ -89,8 +90,9 @@ final class StoryTrimTests: XCTestCase {
 
     /// Draws a moment of the book; returns its pixels (blue, green, red, alpha) and width.
     private func draw(_ renderer: StoryRenderer, _ book: StoryBook, _ globe: GlobeScene?, at position: Double, t: Double = 43, sinceEnd: Double = -1,
-                      height: Double = StoryTrimTests.phone, flight: StoryStage.Flight? = nil, room: Bool = true, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
-        let w = saving ? 1320 : 330, h = Int((Double(w) * height).rounded())
+                      height: Double = StoryTrimTests.phone, flight: StoryStage.Flight? = nil, room: Bool = true, zoom: StoryZoom? = nil, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
+        // Looked at closer, at a phone's size: what's finer is lost in a small picture.
+        let w = saving || zoom != nil ? 1320 : 330, h = Int((Double(w) * height).rounded())
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: w, height: h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: d)), stage = StoryStage(book: book, height: height, flight: flight)
@@ -98,7 +100,8 @@ final class StoryTrimTests: XCTestCase {
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        let draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { $0 == "globe" ? (room ? 1 : 0) : renderer.has($0) ? 1 : 0 }
+        var draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { $0 == "globe" ? (room ? 1 : 0) : renderer.has($0) ? 1 : 0 }
+        if let zoom { draws = zoom.apply(draws, detail: StoryTrim.tree?.detail.map { SIMD4($0[0], $0[1], $0[2], $0[3]) }, shown: renderer.has("scene-detail") ? 1 : 0) }
         let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: height, globe: !room ? nil : stage.moment(at: position).map { ($0, stage, 1.0 / 30, 0, globe) }))
         commands.commit()
         commands.waitUntilCompleted()
@@ -193,6 +196,40 @@ final class StoryTrimTests: XCTestCase {
             target.getBytes(data, bytesPerRow: canvas.bytesPerRow, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
             try UIImage(cgImage: XCTUnwrap(canvas.makeImage())).pngData()?.write(to: URL(fileURLWithPath: XCTUnwrap(env["TRIM_OUT"])).appendingPathComponent("globe-\(style.rawValue).png"))
         }
+    }
+
+    /// Looked at closer, the tree's page stays sharp: a finer picture of the tree comes in over it,
+    /// and what hangs on the tree stays where it hung.
+    func testTheTreeUpClose() async throws {
+        let (renderer, book, globe) = try await ready(.hearth), last = Double(book.count - 1)
+        var zoom = StoryZoom(half: Self.phone / 2)
+        let hook = StoryStage.treeHooks[5], spot = SIMD2(hook.0, hook.1 + 0.05)
+        zoom.tapTwice(at: spot, now: 0, still: true)
+        _ = try draw(renderer, book, globe, at: last, sinceEnd: 9, zoom: zoom, keep: "tree-zoom-2.5-coarse")
+        zoom.nudge(closer: true, now: 0, still: true)
+        XCTAssertEqual(zoom.scale, StoryZoom.most)
+        let coarse = try draw(renderer, book, globe, at: last, sinceEnd: 9, zoom: zoom, keep: "tree-zoom-4-coarse")
+        try XCTSkipUnless(StoryTrim.fine, "this tree has no finer picture (scripts/trim/tree.js, `detail`)")
+        await renderer.load("scene-detail") { StoryTrim.detail() }
+        XCTAssertTrue(renderer.has("scene-detail"))
+        let fine = try draw(renderer, book, globe, at: last, sinceEnd: 9, zoom: zoom, keep: "tree-zoom-4")
+        zoom.nudge(closer: false, now: 0, still: true)
+        _ = try draw(renderer, book, globe, at: last, sinceEnd: 9, zoom: zoom, keep: "tree-zoom-2")
+        // Finer: more changes from one pixel to the next, where the tree is.
+        func detail(_ shot: (pixels: [UInt8], width: Int, height: Int)) -> Double {
+            var sum = 0.0, n = 0.0
+            for y in stride(from: shot.height / 4, to: shot.height * 3 / 4, by: 3) { for x in shot.width / 4..<shot.width * 3 / 4 {
+                let i = (y * shot.width + x) * 4
+                sum += abs(Double(shot.pixels[i + 1]) - Double(shot.pixels[i + 5])); n += 1
+            } }
+            return sum / n
+        }
+        XCTAssertGreaterThan(detail(fine), detail(coarse) * 1.2, "sharper than the page's own picture stretched")
+        // And it's the same picture: the two agree on the whole.
+        let a = mean(fine, x: -0.3...0.3, y: -0.5...0.5), b = mean(coarse, x: -0.3...0.3, y: -0.5...0.5)
+        XCTAssertLessThan(simd_length(a - b), 6, "the finer picture lies where the page's does and is lit the same")
+        renderer.drop("scene-detail")
+        XCTAssertFalse(renderer.has("scene-detail"), "let go on leaving the page")
     }
 
     /// The tree's lights come on from the bottom up, then the star, then the letter.

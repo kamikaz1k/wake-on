@@ -732,6 +732,13 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>26F8E53F24E77FF09C642B62</key>
+		<dict>
+			<key>fileRef</key>
+			<string>83384A1FD5E50ADBADB692B1</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>279FE160B0F1DCBE2EC72933</key>
 		<dict>
 			<key>isa</key>
@@ -772,6 +779,13 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>2A89D8872AB10B4AA6DBFF8C</key>
+		<dict>
+			<key>fileRef</key>
+			<string>2BD5932A46867259F56F5CE5</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>2AF6822A22309BCFC6B9C0EF</key>
 		<dict>
 			<key>isa</key>
@@ -809,6 +823,17 @@
 			<string>0BF4170444CD473CD4066C79</string>
 			<key>remoteInfo</key>
 			<string>WakeOnLiveActivity</string>
+		</dict>
+		<key>2BD5932A46867259F56F5CE5</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryZoom.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>2BEF0C492AAC3A40E5C74492</key>
 		<dict>
@@ -2265,6 +2290,7 @@
 				<string>E74EC0462B4BDBA47A11F00C</string>
 				<string>F63F8367C6398439052AEC85</string>
 				<string>0AED09D7A236182E3A807CA7</string>
+				<string>26F8E53F24E77FF09C642B62</string>
 				<string>63CDF3A8F36B21C7BD7B9408</string>
 				<string>D20988A742E8A10B39F7CB23</string>
 				<string>5D951E7614C0C6E073261858</string>
@@ -2728,6 +2754,17 @@
 			<string>sourcecode.swift</string>
 			<key>path</key>
 			<string>WakeOn/Story/StoryScanner.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>83384A1FD5E50ADBADB692B1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Tests/StoryZoomTests.swift</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
@@ -3884,6 +3921,7 @@
 				<string>ED99ADF2A0D125BFE54A32EF</string>
 				<string>97796C09FF158D513ADA61DF</string>
 				<string>89FB9E4EFB6B662965380300</string>
+				<string>2A89D8872AB10B4AA6DBFF8C</string>
 				<string>2A360B901BD7C9951074CD18</string>
 				<string>361EC56B4A9F4322EBD03533</string>
 				<string>CBCE4EB1504CF9531CE9487A</string>
@@ -4565,6 +4603,7 @@
 				<string>4B50FE05833B5240EA5ED06B</string>
 				<string>3DAC6327C1B1DA5F484DBFC3</string>
 				<string>45570A7FE4BAE002DD2799F2</string>
+				<string>2BD5932A46867259F56F5CE5</string>
 				<string>D901E739FA33909C40A270E5</string>
 				<string>74C27909CC78C96A75405A89</string>
 				<string>1DB2A30CD6A0F3B1E3409251</string>
@@ -4633,6 +4672,7 @@
 				<string>11ABB74E3726B952DBED8DBC</string>
 				<string>816895DBDA58D5A4B989B081</string>
 				<string>B84A6E53FE38816D2DF8A3CE</string>
+				<string>83384A1FD5E50ADBADB692B1</string>
 				<string>2FB39F71DAD294447B28A350</string>
 				<string>D9C92472F248312173947DD4</string>
 				<string>52D89FA008323E37BA1BDF3D</string>

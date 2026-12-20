@@ -64,7 +64,7 @@ struct StoryStage {
     /// Where the snow starts.
     static let ground = 0.50
     /// The garland's picture, height over width.
-    static let garlandShape = 0.25
+    static let garlandShape = 0.30
     private var half: Double { height / 2 }
 
     /// An ornament between its place and the globe. `page`: as in `position`. `away`: 0 on its
@@ -441,8 +441,10 @@ struct StoryStage {
 
     /// The tree's page, as scripts/trim/tree.js drew it: its size, where the trunk meets the snow,
     /// the star, and the ends of boughs to hang things from (`pack.js` prints them).
-    static let scene = (wide: 1.2, tall: 2.17, foot: 0.500, star: (x: 0.000, y: -0.615))
-    static let treeHooks: [(Double, Double)] = [(-0.371, 0.348), (-0.191, 0.275), (0.044, 0.348), (0.195, 0.329), (0.359, 0.383), (-0.315, 0.165), (-0.111, 0.136), (0.045, 0.177), (0.248, 0.167), (-0.183, -0.004), (-0.024, -0.006), (0.131, 0.037), (-0.102, -0.135), (0.132, -0.138), (-0.212, -0.239), (-0.099, -0.409), (0.068, -0.320)]
+    /// They come with the tree that's in trim.globe (`StoryTrim.tree`); these are the first tree's, for when it can't be read.
+    static let scene = (wide: 1.2, tall: 2.17, foot: StoryTrim.tree?.foot.last ?? 0.500, star: (x: StoryTrim.tree?.star.first ?? 0.000, y: StoryTrim.tree?.star.last ?? -0.615))
+    static let treeHooks: [(Double, Double)] = StoryTrim.tree.map { $0.hooks.map { ($0[0], $0[1]) } } ?? firstHooks
+    private static let firstHooks: [(Double, Double)] = [(-0.371, 0.348), (-0.191, 0.275), (0.044, 0.348), (0.195, 0.329), (0.359, 0.383), (-0.315, 0.165), (-0.111, 0.136), (0.045, 0.177), (0.248, 0.167), (-0.183, -0.004), (-0.024, -0.006), (0.131, 0.037), (-0.102, -0.135), (0.132, -0.138), (-0.212, -0.239), (-0.099, -0.409), (0.068, -0.320)]
     /// Where the months' ornaments hang, and what's left for snowflakes.
     static let treeSpots = Array(treeHooks.enumerated().filter { $0.offset % 4 != 3 }.map(\.element).prefix(12))
     static let treeFlakes = treeHooks.enumerated().filter { $0.offset % 4 == 3 }.map(\.element)
@@ -458,9 +460,8 @@ struct StoryStage {
         out.append(sprite(.lit, x, down, w, h, alpha: shown("scene"), color: SIMD3(1, 1, 1), texture: "scene", extra: SIMD4(soft, 0, 0, 0)))
         // A line of light climbs the tree; the snow glows with as much of it as is on.
         let on = Self.ease((since - 0.4) / 3), foot = scene.foot / h
-        func twinkle(_ i: Double) -> Float { Float(0.86 + 0.14 * sin(t * (0.9 + 0.37 * i) + i * 2.1)) }
         var lights = sprite(.shine, x, down, w, h, alpha: shown("scene-lights"), color: Self.rgb(0xFFBE70), texture: "scene-lights",
-                            param: foot + 0.06 - on * (foot + 0.70), extra: SIMD4(twinkle(0), twinkle(1), twinkle(2), soft))
+                            param: foot + 0.06 - on * (foot + 0.70), extra: SIMD4(0.93, 0.93, 0.93, soft))   // steady: nothing on the page twinkles
         lights.sprite.color.w = Float(on)
         lights.sprite.clip.x = Float(foot)
         out.append(lights)
@@ -480,9 +481,9 @@ struct StoryStage {
         // The star: cut crystal, lit from inside when its turn comes, a soft warm light round it.
         let starOn = Self.ease((since - 3.2) / 1)
         out.append(sprite(.shine, x, down, w, h, alpha: shown("scene-star") * starOn, color: Self.rgb(0xFFC27A), texture: "scene-star", param: -2,
-                          extra: SIMD4(Float(0.9 + 0.1 * sin(t * 1.3)), 0, 0, soft)))
+                          extra: SIMD4(0.95, 0, 0, soft)))
         flake(x + scene.star.x, down + scene.star.y, 0.066, turn: 0.3 * sin(t * 0.35), design: 4, style: night, glow: 0.8 * starOn, into: &out)
-        out.append(sprite(.glint, x + scene.star.x - 0.012, down + scene.star.y - 0.014, 0.10, 0.10, alpha: starOn * (0.35 + 0.15 * sin(t * 0.9)), color: Self.rgb(0xFFF0D0)))
+        out.append(sprite(.glint, x + scene.star.x - 0.012, down + scene.star.y - 0.014, 0.10, 0.10, alpha: starOn * 0.42, color: Self.rgb(0xFFF0D0)))
         text("letter", x, shown: shown, into: &out, alpha: Self.ease((since - 4) / 2), pale: true)
     }
 

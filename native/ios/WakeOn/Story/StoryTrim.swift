@@ -6,6 +6,19 @@ import Metal
 /// the five ornaments a photo can hang in, and cut crystal (the snowflakes and the star)
 /// traced into tables the shader looks things up in.
 enum StoryTrim {
+    /// The tree that's in the file (scripts/trim/looks.js chose it): where on its page the star
+    /// and the ends of boughs to hang things from are, and the part there's a finer picture of.
+    struct Tree: Decodable { var star: [Double], foot: [Double], hooks: [[Double]], detail: [Double]? }
+    private struct Told: Decodable { var tree: Tree? }
+    static let tree: Tree? = (try? GlobeFile("trim")).flatMap { try? JSONDecoder().decode(Told.self, from: $0.json).tree }
+    /// Whether the file has that finer picture.
+    static let fine = ((try? GlobeFile("trim"))?.parts["sceneDetail"]) != nil
+    /// The tree alone, much finer, for looking closer (`StoryZoom`). Large and slow: off the main thread, and only when wanted.
+    static func detail() -> CGImage? {
+        guard let file = try? GlobeFile("trim"), let data = try? file.data("sceneDetail"), let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+    }
+
     /// The pictures `StoryRenderer` draws by these names. Slow: call it off the main thread.
     static func textures(device: MTLDevice) throws -> [String: MTLTexture] {
         let file = try GlobeFile("trim")

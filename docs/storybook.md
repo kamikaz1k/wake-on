@@ -120,13 +120,33 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
    (`StoryOrnamentsView`). Mixed is offered for a month or the book. The choice is kept by
    photo (`StoryWords.ornaments`, `allOrnaments`), so it goes with the photo to the cover and the tree.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
-   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (2.0 MB), and loaded by
+   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (4.3 MB), and loaded by
    `StoryTrim`. The same ones are used in every style, Winter Hills included.
    - *Garland and tree* are modelled needle by needle and path-traced in Blender (through Baku).
+     The plants are in `conifer.js`: a needle is a flat blade with a groove above and two pale
+     stripes beneath, tapered, a little curled, its own green, a few dry at the tip or missing;
+     they stand on a woody shoot as the species has them (parted flat for Nordmann fir, swept up
+     and blue-grey for noble fir, all round for spruce), with buds at the end. Shoots fork where
+     each year began into sprigs; cedar is flat fronds of scales, pine tassels of long needles in
+     fives. Light comes through a needle. `specimens.js` renders them on a grey card.
+     The garland is bound as a florist binds one: cut sprigs laid one way along a rope, each over
+     the stems of the last, at their real size for a screen 0.36 m wide (the first one's needles
+     were a third of that, which is why it read as tinsel). The tree grows a trunk, a whorl of
+     boughs for each year, weaker ones between, each bough forking in its own plane, bare near
+     the trunk, its tips turned up, so there are tiers, gaps into a dark inside and a trunk.
+   - *Looks.* Both come in three, numbered for talking about them. Garlands: 1 `nordmann` (the one in the app: deep
+     glossy green), 2 `noble` (blue-grey, frosted), 3 `mixed` (noble fir, cedar, pine and a few
+     cones). Trees: 1 `nordmann` (full, the one in the app), 2 `noble` (open
+     tiers, the trunk showing, a dusting of snow, a harder moon), 3 `spruce` (after snowfall,
+     under a lighter sky). Each is packed once into `scripts/trim/looks/<garland|tree>-<name>.globe`,
+     outside the app; `looks/chosen.json` names the two that `trim.globe` carries, and
+     `node scripts/trim/looks.js use garland noble` (or `use tree spruce`) swaps one in. A tree's
+     file says where its star and hooks are, and `StoryStage` reads them from `trim.globe`
+     (`StoryTrim.tree`), so no code changes with the tree. `node scripts/trim/looks.js` lists them.
      Their fairy lights are separate pictures, every third bulb in its own colour channel, added
      on top: that's how the tree lights from the bottom up, with the glow on the snow following. The tree's page is one picture of the whole place (fir, snow, far wood,
      dusk), the same after every style: a room fades into it, Winter Hills slides to it. Ornaments
-     hang from ends of boughs the script found (`StoryStage.treeHooks`).
+     hang from ends of boughs the script found (`StoryStage.treeHooks`, read from the file).
    - *Ornaments* come in five designs (`ornaments.js`; which one a photo hangs in is
      `book.design(photo)`): a ball of thin blown glass with a heap of cut crystal chips; a ball
      of cut crystal with a flat window on the photo; blown glass with the photo as a gold-rimmed
@@ -184,7 +204,21 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
    - *The table*: the oak's boards run away from the reader (across, their grain closed up into
      streaks), and a lifted globe's shadow goes soft with height.
    - *The tree's page*: its far lights are on two strung firs and a lane of lamps, not scattered,
-     and the snow falling in front is at its own distances through the same lens.
+     and the snow falling in front is at its own distances through the same lens. Its lights and
+     the star are steady.
+   **Looking closer at the tree (built):** on the last page, pinch to zoom up to four times, drag
+   to move about when zoomed, tap twice to go in on a spot (2.5 times) and again to come back; it
+   gives at its limits and a drag carries on a little when let go, as in Photos. At the whole page
+   a swipe still turns the page. The state and its arithmetic are `StoryZoom` (tests:
+   `StoryZoomTests`); `StoryPlayer` holds one, hands it the gestures, and passes the page's
+   sprites through `StoryZoom.apply`, which moves every sprite but the sky and the lens's grain
+   by the same scale and offset, so ornaments, threads, lights, star and letter stay on the tree.
+   The garland fades as you go in. So it stays sharp, the tree's file has a second picture of the
+   tree alone at 3840 x 5120 (`sceneDetail`, 1.8 MB), which fades in over the page's own from
+   1.1 times; it's read when zooming starts and let go on leaving the page (about 105 MB of
+   texture while it's there). Only the looks rendered with `detail` have one (`tree.js`); the
+   others go soft when zoomed. Leaving the page goes back to the whole of it. VoiceOver has a
+   zoom action; with Reduce Motion it moves at once. The film is drawn without it.
 4. **Words (built).** Every line can be edited; until then it uses `StoryWords.lines`, which claim
    nothing about what happened. "Help Me Write" turns typed notes into a line with Apple's model on
    the phone (`StoryWriter`); it's plain, and sometimes mixes up who did what.

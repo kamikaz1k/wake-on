@@ -82,7 +82,8 @@ struct HomeView: View {
                 SettingsView(wake: wake, adjustOrbits: { orbitTunerAfterSettings = true })
             }
             .sheet(isPresented: $showOrbitTuner) { OrbitTuner() }
-            .fullScreenCover(isPresented: $openStory) { StoryDoor().storyZoom(storySpace) }
+            // Pinching is for looking at the tree, not for closing the book.
+            .fullScreenCover(isPresented: $openStory) { StoryDoor().storyZoom(storySpace).interactiveDismissDisabled() }
             // It appears on its day, also when the app was open or away through the night.
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
                 withAnimation(.easeInOut(duration: 1.2)) { storyIsOpen = StoryGate.isOpen() }
