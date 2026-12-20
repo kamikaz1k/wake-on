@@ -59,6 +59,57 @@ struct StoryStage {
     /// `at`: the page in view, with fractions between pages. `stir`: how shaken the globes are,
     /// 0…1. `shown`: how much of a picture has faded in. `sinceEnd`: seconds the tree has been up.
     func draws(at position: Double, t: Double, stir: Double, sinceEnd: Double, shown: (String) -> Double) -> [StoryDraw] {
+        if let moment = moment(at: position) { return room(at: position, moment, t: t, sinceEnd: sinceEnd, shown: shown) }
+        return hills(at: position, t: t, stir: stir, sinceEnd: sinceEnd, shown: shown)
+    }
+
+    /// The ornate globe at a moment: which page is in it (0 for the cover), how far it has turned
+    /// on its stand, and how much the room shows.
+    struct Moment: Equatable { var index: Int, yaw: Double, alpha: Double, place: GlobePlace }
+
+    /// Nil for the classic book. There's one globe: changing the page turns it once round, and
+    /// the photo changes while its back is to you. After the last month the room gives way to the
+    /// tree outside.
+    func moment(at position: Double) -> Moment? {
+        guard book.style != .classic else { return nil }
+        let last = Double(book.count - 2), along = min(position, last)
+        // As large as fits between the ornaments and the words.
+        let floor = 0.59, r = min(0.36, (floor + half - 0.53) / 3.1)
+        return Moment(index: min(max(Int(along.rounded()), 0), book.count - 2), yaw: 2 * .pi * along, alpha: 1 - Self.ease((position - last) / 0.6),
+                      place: GlobePlace(frame: height / r, middle: floor / r))
+    }
+
+    /// The photo in the globe, and the words on its plate.
+    func contents(_ index: Int) -> (photo: String?, words: String) {
+        book.pages.indices.contains(index - 1) ? (book.pages[index - 1].main, book.pages[index - 1].name) : (book.pages.last?.main, "\(book.year)")
+    }
+
+    private func room(at position: Double, _ moment: Moment, t: Double, sinceEnd: Double, shown: (String) -> Double) -> [StoryDraw] {
+        // The tree outside, only when it can be seen.
+        var out = moment.alpha < 1 ? hills(at: position, t: t, stir: 0, sinceEnd: sinceEnd, shown: shown, only: book.count - 1) : []
+        // After a change of style, over the globe before.
+        for globe in shown("globe") < 1 ? ["globe-before", "globe"] : ["globe"] {
+            out.append(sprite(.picture, 0, 0, 0.5, half, alpha: moment.alpha * shown(globe), color: SIMD3(1, 1, 1), texture: globe))
+        }
+        for index in 0..<book.count {
+            let x = (Double(index) - position) * Self.spacing
+            guard abs(x) < 1.12 else { continue }
+            garland(x, index: index, t: t, shown: shown, into: &out)
+            guard index < book.count - 1 else { continue }
+            // The cover hangs four of the year's photos.
+            let some = book.pages.enumerated().filter { $0.offset % max(book.pages.count / 4, 1) == 0 }.map(\.element.main)
+            let page = index == 0 ? StoryPage(month: 1, start: .distantPast, photos: [""] + some, line: "") : book.pages[index - 1]
+            hang(page, x, t: t, shown: shown, into: &out)
+            let words = index == 0 ? "cover" : "line-\(page.month)"
+            var draw = sprite(.picture, x, textY, 0.46, 0.46 * StoryArt.textShape, alpha: shown(words), color: book.style.ink, texture: words, param: 1)
+            draw.sprite.extra.x = book.style.pale ? 0 : 0.75
+            out.append(draw)
+        }
+        return out
+    }
+
+    /// `only`: just this page, without the garland.
+    private func hills(at position: Double, t: Double, stir: Double, sinceEnd: Double, shown: (String) -> Double, only: Int? = nil) -> [StoryDraw] {
         var out: [StoryDraw] = []
         let lower = min(max(Int(position.rounded(.down)), 0), book.count - 1), upper = min(lower + 1, book.count - 1)
         let mix = Float(Self.ease(position - Double(lower)))
@@ -69,11 +120,11 @@ struct StoryStage {
                                                  extra: SIMD4(Float(position * Self.spacing), Float(t), Float(half), Float(Self.ground)))))
         for index in 0..<book.count {
             let x = (Double(index) - position) * Self.spacing
-            guard abs(x) < 1.12 else { continue }
+            guard abs(x) < 1.12, only == nil || only == index else { continue }
             if index == 0 { cover(x, t: t, stir: stir, shown: shown, into: &out) }
             else if index == book.count - 1 { ending(x, t: t, since: sinceEnd, shown: shown, into: &out) }
             else { page(book.pages[index - 1], x, t: t, stir: stir, shown: shown, into: &out) }
-            garland(x, index: index, t: t, shown: shown, into: &out)
+            if only == nil { garland(x, index: index, t: t, shown: shown, into: &out) }
         }
         // Snow falls in front of everything, all year: it's a Christmas book.
         for i in 0..<54 {
@@ -94,12 +145,16 @@ struct StoryStage {
     private func page(_ page: StoryPage, _ x: Double, t: Double, stir: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
         snowGlobe(x, y: Self.globe.y, r: Self.globe.r, photo: page.main, month: page.month, plate: "plate-\(page.month)",
                   t: t, stir: stir, shown: shown, into: &out)
+        hang(page, x, t: t, shown: shown, into: &out)
+        text("line-\(page.month)", x, shown: shown, into: &out)
+    }
+
+    private func hang(_ page: StoryPage, _ x: Double, t: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
         for ornament in ornaments(of: page, t: t) {
             let (px, py) = (x + ornament.x, ornament.y)
             thread(from: (x + ornament.hook.x, ornament.hook.y), to: (px, py - ornament.r * 1.2), into: &out)
             bauble(ornament.photo, px, py, ornament.r, swing: ornament.swing, shown: shown, into: &out)
         }
-        text("line-\(page.month)", x, shown: shown, into: &out)
     }
 
     struct Ornament { var photo: String; var x: Double; var y: Double; var r: Double; var swing: Double; var hook: (x: Double, y: Double) }

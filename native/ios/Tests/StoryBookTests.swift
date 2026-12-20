@@ -73,15 +73,20 @@ final class StoryBookTests: XCTestCase {
     @MainActor
     func testAShortFilmHasPictureAndSound() async throws {
         let renderer = try XCTUnwrap(StoryRenderer())
-        let book = StoryBook(months: months(), words: StoryWords())
-        let url = try await StoryFilm.make(book, with: renderer, seconds: 6...7.5) { _ in }
-        defer { try? FileManager.default.removeItem(at: url) }
-        let asset = AVURLAsset(url: url)
-        let length = try await asset.load(.duration).seconds
-        XCTAssertEqual(length, 1.5, accuracy: 0.1)
-        let size = try await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize)
-        XCTAssertEqual(size, CGSize(width: 1080, height: 1920))
-        let sound = try await asset.loadTracks(withMediaType: .audio)
-        XCTAssertEqual(sound.count, 1)
+        for style in [GlobeStyle.classic, .hearth] {
+            var words = StoryWords()
+            words.style = style
+            let book = StoryBook(months: months(), words: words)
+            await renderer.prepare(book)
+            let url = try await StoryFilm.make(book, with: renderer, seconds: 6...7.5) { _ in }
+            defer { try? FileManager.default.removeItem(at: url) }
+            let asset = AVURLAsset(url: url)
+            let length = try await asset.load(.duration).seconds
+            XCTAssertEqual(length, 1.5, accuracy: 0.1)
+            let size = try await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize)
+            XCTAssertEqual(size, CGSize(width: 1080, height: 1920))
+            let sound = try await asset.loadTracks(withMediaType: .audio)
+            XCTAssertEqual(sound.count, 1)
+        }
     }
 }

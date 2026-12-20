@@ -1,0 +1,295 @@
+import Foundation
+import MetalKit
+import UIKit
+
+/// How the book's snow globe looks. `classic` is the painted one among the hills; the others are
+/// baked by scripts/globes/bake.js and drawn by `GlobeScene`.
+enum GlobeStyle: String, Codable, CaseIterable, Identifiable {
+    case classic, ormolu, hearth, palace, delft
+    var id: String { rawValue }
+
+    var name: String {
+        switch self {
+        case .classic: "Winter Hills"
+        case .ormolu: "Gold"
+        case .hearth: "Walnut"
+        case .palace: "Blue Enamel"
+        case .delft: "Porcelain"
+        }
+    }
+
+    /// For the words, which lie on the table. Only porcelain stands on something pale.
+    var ink: SIMD3<Float> { self == .delft ? StoryStage.rgb(0x1B2C55) : StoryStage.rgb(0xFFF3DC) }
+    var pale: Bool { self == .delft }
+
+    fileprivate var font: String {
+        switch self {
+        case .hearth: "Copperplate-Bold"
+        case .palace: "Didot-Bold"
+        default: "SnellRoundhand-Bold"
+        }
+    }
+}
+
+/// A baked file: a list of its parts, then the parts.
+struct GlobeFile {
+    struct Part: Decodable { var at: Int, length: Int, bytes: Int, w: Int, h: Int, scale: Float }
+    private struct Parts: Decodable { var parts: [String: Part] }
+    enum Failure: Error { case damaged(String) }
+    let json: Data
+    let parts: [String: Part]
+    private let body: Data
+
+    init(_ name: String) throws {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "globe") else { throw Failure.damaged(name) }
+        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let length = Int(data.prefix(4).withUnsafeBytes { $0.loadUnaligned(as: UInt32.self) })
+        json = data.subdata(in: 4..<4 + length)
+        body = data.subdata(in: 4 + length..<data.count)
+        parts = try JSONDecoder().decode(Parts.self, from: json).parts
+    }
+
+    func data(_ name: String) throws -> Data {
+        guard let part = parts[name] else { throw Failure.damaged(name) }
+        let data = try (body.subdata(in: part.at..<part.at + part.length) as NSData).decompressed(using: .zlib) as Data
+        guard data.count == part.bytes else { throw Failure.damaged(name) }
+        return data
+    }
+}
+
+/// One design, as the GPU wants it.
+struct GlobeDesign {
+    struct Material: Decodable { var alb, patina, wearCol: [Float]; var metal, rough, coat, coatRough, patinaAmt, wear, aniso, roughVar, grain: Float }
+    struct Table: Decodable { var kind: Float; var a, b: [Float]; var rough, spec, dof: Float }
+    struct Info: Decodable {
+        struct Plate: Decodable { var mat: Material; var r, y0, y1, half, slope, pxu: Float }
+        struct Body: Decodable { var mat: Material; var rep, length: Float }
+        struct Feet: Decodable { var mat: Material }
+        struct Lights: Decodable { var dir, col: [Float]; var bokehR: Float }
+        struct Text: Decodable { var size, spacing, ty, coat: Double; var upper, oval: Bool; var ink: String }
+        var yc, height, footR, collarY: Float
+        var plate: Plate, body: Body, feet: Feet?, lights: Lights, text: Text, table: Table
+        var tableLight, keyDir, keyCol, rim, baseCol, glow, key, amb, mix, glitter: [Float]
+        var emis, glassRefl, exposure, bloom: Float
+    }
+
+    /// Matches `GlobeM` in GlobeShaders.metal.
+    struct Uniforms { var alb, patina, wear, a, b, c, plate, grid, ink: SIMD4<Float> }
+    struct Part {
+        var uniforms: Uniforms
+        var shape: MTLBuffer, index: MTLBuffer
+        var relief, color, material: MTLTexture?
+    }
+
+    let style: GlobeStyle
+    let info: Info
+    let body: Part, plate: Part, feet: Part?
+    let room, background, caustic: MTLTexture
+    /// Direction and size, colour and size of disc, for each small light.
+    let lights: [SIMD4<Float>]
+    var parts: [Part] { [body, plate] + (feet.map { [$0] } ?? []) }
+
+    init(_ style: GlobeStyle, device: MTLDevice) throws {
+        let file = try GlobeFile(style.rawValue)
+        info = try JSONDecoder().decode(Info.self, from: file.json)
+        self.style = style
+        func texture(_ name: String, _ format: MTLPixelFormat, _ stride: Int, levels: [String] = []) throws -> MTLTexture {
+            let names = levels.isEmpty ? [name] : levels, first = file.parts[names[0]]!
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: first.w, height: first.h, mipmapped: false)
+            d.mipmapLevelCount = names.count
+            guard let texture = device.makeTexture(descriptor: d) else { throw GlobeFile.Failure.damaged(name) }
+            for (level, name) in names.enumerated() {
+                let part = file.parts[name]!
+                try file.data(name).withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, part.w, part.h), mipmapLevel: level, withBytes: $0.baseAddress!, bytesPerRow: part.w * stride) }
+            }
+            return texture
+        }
+        /// With mips, so the ornament doesn't sparkle.
+        func mipped(_ name: String, _ format: MTLPixelFormat) throws -> MTLTexture {
+            let part = file.parts[name]!, d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: part.w, height: part.h, mipmapped: true)
+            guard let texture = device.makeTexture(descriptor: d), let queue = device.makeCommandQueue(), let commands = queue.makeCommandBuffer(),
+                  let blit = commands.makeBlitCommandEncoder() else { throw GlobeFile.Failure.damaged(name) }
+            try file.data(name).withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, part.w, part.h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: part.w * 4) }
+            if texture.mipmapLevelCount > 1 { blit.generateMipmaps(for: texture) }
+            blit.endEncoding()
+            commands.commit()
+            return texture
+        }
+        func buffer(_ data: Data) throws -> MTLBuffer {
+            guard let buffer = data.withUnsafeBytes({ device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }) else { throw GlobeFile.Failure.damaged("buffer") }
+            return buffer
+        }
+        func grid(_ nu: Int, _ nv: Int) throws -> MTLBuffer {
+            var index: [UInt32] = []
+            index.reserveCapacity(nu * nv * 6)
+            for j in 0..<nv { for i in 0..<nu {
+                let a = UInt32(j * (nu + 1) + i), c = a + UInt32(nu + 1)
+                index += [a, a + 1, c, a + 1, c + 1, c]
+            } }
+            return try index.withUnsafeBytes { try buffer(Data($0)) }
+        }
+        func uniforms(_ m: Material, textured: Bool, plate: Bool) -> Uniforms {
+            Uniforms(alb: Self.v(m.alb, m.metal), patina: Self.v(m.patina, m.rough), wear: Self.v(m.wearCol, m.coat),
+                     a: SIMD4(m.coatRough, m.patinaAmt, m.wear, m.aniso), b: SIMD4(m.roughVar, m.grain, textured ? 1 : 0, plate ? 1 : 0),
+                     c: .zero, plate: .zero, grid: .zero, ink: .zero)
+        }
+        let (nu, nv) = (420, file.parts["profile"]!.w - 1)
+        var b = uniforms(info.body.mat, textured: true, plate: false)
+        b.c = SIMD4(file.parts["relief"]!.scale, info.body.rep, info.body.length, 0)
+        b.grid = SIMD4(Float(nu), Float(nv), 0, 0)
+        body = Part(uniforms: b, shape: try buffer(file.data("profile")), index: try grid(nu, nv),
+                    relief: try mipped("relief", .rg16Snorm), color: try mipped("color", .rgba8Unorm), material: try mipped("material", .rgba8Unorm))
+        let p = info.plate, size = file.parts["plateRelief"]!
+        var q = uniforms(p.mat, textured: true, plate: true)
+        q.c = SIMD4(size.scale, Float(size.w) / p.pxu, Float(size.h) / p.pxu, 0)
+        q.plate = SIMD4(p.r, p.y0, p.y1, p.half)
+        q.grid = SIMD4(160, 64, p.slope, 0)
+        let ink = StoryStage.rgb(UInt32(info.text.ink.dropFirst(), radix: 16) ?? 0)
+        q.ink = SIMD4(pow(ink.x, 2.2), pow(ink.y, 2.2), pow(ink.z, 2.2), Float(info.text.coat))
+        plate = Part(uniforms: q, shape: body.shape, index: try grid(160, 64),
+                     relief: try mipped("plateRelief", .rg16Snorm), color: try mipped("plateColor", .rgba8Unorm), material: try mipped("plateMaterial", .rgba8Unorm))
+        feet = try info.feet.map { Part(uniforms: uniforms($0.mat, textured: false, plate: false), shape: try buffer(file.data("feet")), index: try buffer(file.data("feetIndex"))) }
+        room = try texture("room", .rgb9e5Float, 4, levels: (0...6).map { "room\($0)" })
+        background = try texture("background", .rgb9e5Float, 4)
+        // Single floats can't be filtered everywhere: halves.
+        let floats = try file.data("caustic").withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }, d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r16Float, width: 128, height: 96, mipmapped: false)
+        guard let c = device.makeTexture(descriptor: d) else { throw GlobeFile.Failure.damaged("caustic") }
+        floats.map { Float16($0) }.withUnsafeBytes { c.replace(region: MTLRegionMake2D(0, 0, 128, 96), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: 256) }
+        caustic = c
+        let l = info.lights
+        var lights: [SIMD4<Float>] = []
+        for i in stride(from: 0, to: l.dir.count, by: 4) {
+            lights.append(SIMD4(l.dir[i], l.dir[i + 1], l.dir[i + 2], l.dir[i + 3]))
+            lights.append(SIMD4(l.col[i], l.col[i + 1], l.col[i + 2], l.col[i + 3]))
+        }
+        self.lights = lights
+    }
+
+    static func v(_ a: [Float], _ w: Float) -> SIMD4<Float> { SIMD4(a[0], a[1], a[2], w) }
+
+    /// The words for the plate, white on black, the right way up.
+    func engraving(_ words: String) -> CGImage? {
+        let text = info.text, w = CGFloat(plate.color!.width), h = CGFloat(plate.color!.height), words = text.upper ? words.uppercased() : words
+        var size = h * text.size
+        func line() -> NSAttributedString {
+            NSAttributedString(string: words, attributes: [.font: UIFont(name: style.font, size: size) ?? .boldSystemFont(ofSize: size),
+                                                           .foregroundColor: UIColor.white, .kern: size * text.spacing])
+        }
+        let most = w * (text.oval ? (text.upper ? 0.56 : 0.62) : 0.7)
+        if line().size().width > most { size *= most / line().size().width }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        format.preferredRange = .standard
+        return UIGraphicsImageRenderer(size: CGSize(width: w, height: h), format: format).image { _ in
+            let line = line(), box = line.size()
+            line.draw(at: CGPoint(x: (w - box.width + size * text.spacing) / 2, y: h * text.ty - box.height / 2))
+        }.cgImage
+    }
+}
+
+/// What stands in the ball for one photo: the trees and lamp every globe has, the photo on an
+/// arched card, and its people in front of it. Layers go from the back to the front.
+struct GlobeInside {
+    struct Layer { var z: Float, thick: Float, rect: SIMD4<Float>, texture: MTLTexture, glow: MTLTexture? = nil, card = false, photo = false }
+    var layers: [Layer]
+    /// Where snow can lie on someone's head and shoulders: how high, and whether it's there at all.
+    var top: MTLTexture
+
+    /// The part every globe shares.
+    struct Trees {
+        struct Info: Decodable {
+            struct Layer: Decodable { var name: String, z: Float, rect: [Float], thick: Float, tops: [Float] }
+            struct Lamp: Decodable { var pos, col: [Float], r: Float }
+            var layers: [Layer], lights: [Lamp]
+        }
+        let info: Info
+        let layers: [Layer]
+        var lamps: [(SIMD4<Float>, SIMD4<Float>)] { info.lights.map { (GlobeDesign.v($0.pos, $0.r), GlobeDesign.v($0.col, 0)) } }
+
+        init(device: MTLDevice) throws {
+            let file = try GlobeFile("theatre"), info = try JSONDecoder().decode(Info.self, from: file.json)
+            func texture(_ name: String) throws -> MTLTexture {
+                let part = file.parts[name]!
+                guard let texture = GlobeInside.texture(device, try file.data(name), part.w, part.h, .rgba8Unorm) else { throw GlobeFile.Failure.damaged(name) }
+                return texture
+            }
+            self.info = info
+            layers = try info.layers.map { Layer(z: $0.z, thick: $0.thick, rect: SIMD4($0.rect[0], $0.rect[1], $0.rect[2], $0.rect[3]), texture: try texture($0.name), glow: try texture($0.name + "Glow")) }
+        }
+    }
+
+    static func texture(_ device: MTLDevice, _ data: Data, _ w: Int, _ h: Int, _ format: MTLPixelFormat, bytes: Int = 4) -> MTLTexture? {
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: true)
+        guard let texture = device.makeTexture(descriptor: d), let commands = device.makeCommandQueue()?.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder() else { return nil }
+        data.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: w * bytes) }
+        if texture.mipmapLevelCount > 1 { blit.generateMipmaps(for: texture) }
+        blit.endEncoding()
+        commands.commit()
+        return texture
+    }
+
+    static func texture(_ device: MTLDevice, _ image: CGImage) -> MTLTexture? {
+        guard let canvas = StoryArt.canvas(image.width, image.height) else { return nil }
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return canvas.data.flatMap { texture(device, Data(bytes: $0, count: image.width * image.height * 4), image.width, image.height, .bgra8Unorm) }
+    }
+
+    static let person = SIMD4<Float>(-0.69, -0.73, 1.38, 1.38)
+
+    /// `photo` nil: a blank card, until there is one.
+    init?(photo: CGImage?, people: CGImage?, trees: Trees, device: MTLDevice) {
+        // With nobody to stand in front, the photo itself comes forward.
+        let alone = photo != nil && people == nil, rect: SIMD4<Float> = alone ? SIMD4(-0.80, -0.72, 1.60, 1.48) : SIMD4(-0.87, -0.72, 1.74, 1.60)
+        guard let card = StoryArt.card(photo, shape: CGFloat(rect.w / rect.z)).flatMap({ Self.texture(device, $0) }) else { return nil }
+        layers = trees.layers + [Layer(z: alone ? -0.16 : -0.50, thick: 0.02, rect: rect, texture: card, card: true, photo: true)]
+        var tops = trees.info.layers.map { (z: $0.z, thick: $0.thick, tops: $0.tops) }
+        if let people, let texture = Self.texture(device, people) {
+            layers.append(Layer(z: 0.14, thick: 0.04, rect: Self.person, texture: texture, photo: true))
+            tops.append((0.14, 0.04, Self.tops(people)))
+        }
+        layers.sort { $0.z < $1.z }
+        guard let top = Self.walls(tops, device: device) else { return nil }
+        self.top = top
+    }
+
+    /// The cut-out's top edge, for 256 places across the ball; -9 where there's nobody.
+    static func tops(_ people: CGImage) -> [Float] {
+        let n = 256
+        guard let canvas = StoryArt.canvas(n, n) else { return [] }
+        canvas.draw(people, in: CGRect(x: 0, y: 0, width: n, height: n))
+        guard let data = canvas.data?.assumingMemoryBound(to: UInt8.self) else { return [] }
+        return (0..<n).map { i in
+            let u = ((Float(i) + 0.5) / 128 - 1 - person.x) / person.z
+            guard u >= 0, u < 1 else { return -9 }
+            let column = Int(u * Float(n))
+            for row in 0..<n where data[(row * n + column) * 4 + 3] > 128 { return person.y + person.w * (1 - Float(row) / Float(n)) }
+            return -9
+        }
+    }
+
+    /// Thin walls with the layers' outlines, seen from above.
+    private static func walls(_ tops: [(z: Float, thick: Float, tops: [Float])], device: MTLDevice) -> MTLTexture? {
+        let n = 256
+        var map = [SIMD2<Float>](repeating: .zero, count: n * n)
+        for j in 0..<n {
+            let z = (Float(j) + 0.5) / 128 - 1
+            for wall in tops where abs(z - wall.z) < wall.thick && wall.tops.count == n {
+                for i in 2..<n - 2 {
+                    let x = (Float(i) + 0.5) / 128 - 1, t = wall.tops[i], l = wall.tops[i - 2], r = wall.tops[i + 2]
+                    // Snow doesn't hold on anything steep.
+                    if t > max(ground(x, z), map[j * n + i].x * map[j * n + i].y - 9 * (1 - map[j * n + i].y)), l > -8, r > -8, abs(r - l) < 0.05 { map[j * n + i] = SIMD2(t, 1) }
+                }
+            }
+        }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: n, height: n, mipmapped: false)
+        let texture = device.makeTexture(descriptor: d)
+        map.withUnsafeBytes { texture?.replace(region: MTLRegionMake2D(0, 0, n, n), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: n * 8) }
+        return texture
+    }
+
+    /// As `groundY` in GlobeShaders.metal.
+    static func ground(_ x: Float, _ z: Float) -> Float {
+        -0.705 + 0.17 * (x * x + z * z) + 0.026 * sin(3.1 * x + 1.3) * cos(2.3 * z) + 0.016 * sin(5.7 * x - 2 * z + 0.6)
+    }
+}

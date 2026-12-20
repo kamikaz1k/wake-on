@@ -48,16 +48,21 @@ enum StoryFilm {
         writer.startSession(atSourceTime: .zero)
 
         let music = await Task.detached(priority: .userInitiated) { StoryMusic.samples(seconds: range.upperBound - range.lowerBound) }.value
-        var played = 0
-        /// Keeps the sound a little ahead of the picture, as the writer interleaves them.
+        var played = 0, soundDone = false
+        /// Keeps the sound a little ahead of the picture, as the writer interleaves them. It has to
+        /// hear at once that the sound is over: it would take no more pictures, waiting for some.
         func feed(until time: Double) {
             while played < music.count, Double(played) / StoryMusic.rate < time, audio.isReadyForMoreMediaData {
                 let end = min(played + 8192, music.count)
                 if let buffer = StoryMusic.buffer(music[played..<end], at: played) { audio.append(buffer) }
                 played = end
             }
+            if played == music.count, !soundDone { audio.markAsFinished(); soundDone = true }
         }
         let stage = StoryStage(book: book, height: Double(height) / Double(width))
+        let globe = renderer.filmGlobe(book.style)
+        // It opens with the snow in the air.
+        globe?.shake()
         var frame = 0
         while frame < frames {
             try Task.checkCancellation()
@@ -75,10 +80,13 @@ enum StoryFilm {
             pass.colorAttachments[0].texture = target
             pass.colorAttachments[0].loadAction = .clear
             pass.colorAttachments[0].storeAction = .store
-            let draws = stage.draws(at: timing.position(at: t), t: t + 40, stir: timing.stir(at: t), sinceEnd: timing.sinceEnd(at: t)) {
-                renderer.has($0) ? 1 : 0
+            let position = timing.position(at: t)
+            let draws = stage.draws(at: position, t: t + 40, stir: timing.stir(at: t), sinceEnd: timing.sinceEnd(at: t)) {
+                renderer.has($0) || $0 == "globe" ? 1 : 0
             }
-            guard let commands = renderer.encode(draws, to: pass, height: stage.height) else { throw Failure.setup }
+            guard let commands = renderer.encode(draws, to: pass, height: stage.height, globe: stage.moment(at: position).map {
+                ($0, stage, 1 / Double(fps), 0, globe)
+            }) else { throw Failure.setup }
             await withCheckedContinuation { done in
                 commands.addCompletedHandler { _ in done.resume() }
                 commands.commit()
@@ -90,12 +98,11 @@ enum StoryFilm {
             if frame % 10 == 0 { progress(Double(frame) / Double(frames)) }
         }
         video.markAsFinished()
-        while played < music.count {
+        while !soundDone {
             guard writer.status == .writing else { throw Failure.writing(writer.error) }
             feed(until: .infinity)
-            if played < music.count { try await Task.sleep(for: .milliseconds(4)) }
+            if !soundDone { try await Task.sleep(for: .milliseconds(4)) }
         }
-        audio.markAsFinished()
         await writer.finishWriting()
         guard writer.status == .completed else { throw Failure.writing(writer.error) }
         return url

@@ -37,12 +37,18 @@ struct StoryBookView: View {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("story-close")
                     Spacer()
+                    Menu("Change the Globe", systemImage: "paintpalette") {
+                        Picker("Globe", selection: $words.style) {
+                            ForEach(GlobeStyle.allCases) { Text($0.name).tag($0) }
+                        }
+                    }
+                    .accessibilityIdentifier("story-style")
                     Button("Change the Words", systemImage: "pencil") { editing = true }.accessibilityIdentifier("story-words")
                     Button("Share as a Video", systemImage: "square.and.arrow.up") { filming = true }.accessibilityIdentifier("story-share")
                 }
             }
             .toolbarBackground(.hidden, for: .bottomBar)
-            .toolbarColorScheme(.light, for: .bottomBar)
+            .toolbarColorScheme(words.style == .classic || words.style.pale || player.atEnd ? .light : .dark, for: .bottomBar)
             .toolbar(.hidden, for: .navigationBar)
             .statusBarHidden()
         }
@@ -78,6 +84,7 @@ final class StoryPlayer {
     @ObservationIgnored let renderer = StoryRenderer()
     @ObservationIgnored private var book: StoryBook?
     @ObservationIgnored private(set) var position = 0.0
+    @ObservationIgnored private var speed = 0.0
     @ObservationIgnored private var stir = 0.0
     @ObservationIgnored private var grabbed: Double?
     @ObservationIgnored private var last: Double?
@@ -85,6 +92,8 @@ final class StoryPlayer {
     @ObservationIgnored private let motion = CMMotionManager()
     @ObservationIgnored private var loading: Task<Void, Never>?
     private(set) var page = 0
+    /// The last page is out in the snow, whatever the globe stands on.
+    var atEnd: Bool { book.map { page == $0.count - 1 } ?? false }
 
     var description: String {
         guard let book else { return "Storybook" }
@@ -129,15 +138,22 @@ final class StoryPlayer {
         page = min(max(page + step, 0), book.count - 1)
     }
 
-    func shake() { stir = 1 }
+    func shake() {
+        stir = 1
+        renderer?.shake()
+    }
 
     func watchForShakes(_ on: Bool) {
         guard on, motion.isDeviceMotionAvailable else { return motion.stopDeviceMotionUpdates() }
-        motion.deviceMotionUpdateInterval = 1.0 / 20
+        motion.deviceMotionUpdateInterval = 1.0 / 60
         motion.startDeviceMotionUpdates(to: .main) { [weak self] data, _ in
-            guard let a = data?.userAcceleration else { return }
+            guard let a = data?.userAcceleration, let r = data?.rotationRate else { return }
             let force = (a.x * a.x + a.y * a.y + a.z * a.z).squareRoot()
-            if force > 0.9 { MainActor.assumeIsolated { self?.stir = 1 } }
+            MainActor.assumeIsolated {
+                if force > 0.9 { self?.stir = 1 }
+                // The ornate globes hold real snow: it feels what the phone feels.
+                self?.renderer?.feel(acceleration: SIMD3(a.x, a.y, a.z), turning: SIMD3(r.x, r.y, r.z))
+            }
         }
     }
 
@@ -149,18 +165,30 @@ final class StoryPlayer {
     }
 
     /// `still` (Reduce Motion): nothing falls or sways, and pages change at once.
-    func draws(now: Double, height: Double, still: Bool) -> [StoryDraw]? {
+    func draw(to pass: MTLRenderPassDescriptor, now: Double, height: Double, still: Bool) -> MTLCommandBuffer? {
         guard let book, let renderer else { return nil }
         let dt = min(max(now - (last ?? now), 0), 0.1), before = position
         last = still ? 0 : now
-        if grabbed == nil { position += (Double(page) - position) * (still ? 1 : 1 - exp(-dt * 4.5)) }
+        if grabbed != nil || still {
+            if still, grabbed == nil { position = Double(page) }
+        } else if book.style == .classic {
+            position += (Double(page) - position) * (1 - exp(-dt * 4.5))
+        } else {
+            // A globe has weight: it gathers speed and slows down.
+            let pull = 5.5, off = position - Double(page), push = (speed + pull * off) * dt, k = exp(-pull * dt)
+            position = Double(page) + (off + push) * k
+            speed = (speed - pull * push) * k
+        }
         if abs(Double(page) - position) < 0.0005 { position = Double(page) }
         // Moving along shakes the globes a little.
         stir = max(stir * exp(-dt / 1.1), min(1, abs(position - before) / max(dt, 0.001) * 0.8))
         let atEnd = position > Double(book.count) - 1.5
         endSince = atEnd ? (endSince ?? now) : nil
-        return StoryStage(book: book, height: height).draws(at: position, t: still ? 0 : now.truncatingRemainder(dividingBy: 10_000), stir: still ? 0 : stir,
-                                                            sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) }
+        if grabbed != nil, dt > 0 { speed = min(max((position - before) / dt, -3), 3) }
+        let stage = StoryStage(book: book, height: height)
+        let draws = stage.draws(at: position, t: still ? 0 : now.truncatingRemainder(dividingBy: 10_000), stir: still ? 0 : stir,
+                                sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) }
+        return renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, still ? 0 : dt, now, nil) })
     }
 }
 
@@ -193,9 +221,8 @@ private struct StoryMetalView: UIViewRepresentable {
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
         func draw(in view: MTKView) {
             let size = view.drawableSize
-            guard size.width > 0, let draws = player.draws(now: CACurrentMediaTime(), height: size.height / size.width, still: still),
-                  let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-                  let commands = player.renderer?.encode(draws, to: pass, height: size.height / size.width) else { return }
+            guard size.width > 0, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
+                  let commands = player.draw(to: pass, now: CACurrentMediaTime(), height: size.height / size.width, still: still) else { return }
             commands.present(drawable)
             commands.commit()
         }

@@ -29,8 +29,17 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    with Metal (`StoryShaders.metal`), on screen and in the video alike: one winter scene under a
    garland, the camera going from globe to globe. `StoryArt` crops photos round faces, cuts people
    out (`VNGenerateForegroundInstanceMaskRequest`) and draws the evergreens. Tapping an ornament
-   puts that photo in the globe; tapping elsewhere or shaking the phone makes it snow. A more
-   realistic, ornate globe is being designed to replace the current one.
+   puts that photo in the globe; tapping elsewhere or shaking the phone makes it snow.
+   **Globe styles (built):** the paint palette in the book changes the globe: Gold (the default),
+   Walnut, Blue Enamel, Porcelain, or Winter Hills, the painted one above. The choice is saved with
+   the words and used in the video. The four ornate ones are one real globe on a table
+   (`GlobeScene`): 16,384 flakes (40,960 in the video) in a liquid that lags the glass, settling on
+   the ground and on people's shoulders; the phone's movement stirs them. Each page turns it once
+   round, and the photo changes while its back is to you. The photo stands behind on a card, with
+   its people painted out, and the cut-out in front. The designs are baked from a WebGL page
+   (`native/ios/scripts/globes/bake.js`) into `Resources/Globes`, 9.4 MB in all. On screen the
+   detail follows what the GPU manages (`story_globe` in the app log). The monthly weather is only
+   in Winter Hills.
 4. **Words (built).** Every line can be edited; until then it uses `StoryWords.lines`, which claim
    nothing about what happened. "Help Me Write" turns typed notes into a line with Apple's model on
    the phone (`StoryWriter`); it's plain, and sometimes mixes up who did what.

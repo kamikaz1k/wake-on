@@ -182,7 +182,12 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
         c = ball + c * (1 - ball.a);
         c.rgb *= in.color.rgb; break;
     }
-    case 7: c = tex.sample(smooth, p * 0.5 + 0.5); break;
+    case 7: c = tex.sample(smooth, p * 0.5 + 0.5);
+        if (param > 0) {   // only its shape counts, in another colour, with a soft shade round it
+            float shade = tex.sample(smooth, p * 0.5 + 0.5, level(3.5)).a * in.extra.x;
+            c = float4(in.color.rgb, 1) * c.a + float4(0, 0, 0, 1) * (1 - c.a) * shade;
+        }
+        break;
     case 8: { // a light
         float g = exp(-r2 * 7) * 0.42 + exp(-r2 * 60) * 0.75, edge = saturate(1 - r2);
         c = float4(in.color.rgb * g * edge + float3(1) * exp(-r2 * 190) * 0.8, 0); break;

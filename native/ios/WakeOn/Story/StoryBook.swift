@@ -18,6 +18,7 @@ struct StoryBook: Equatable {
     var letter: String
     var year: Int
     var pages: [StoryPage]
+    var style: GlobeStyle
     /// Cover, months, ending.
     var count: Int { pages.count + 2 }
 
@@ -25,6 +26,7 @@ struct StoryBook: Equatable {
         title = words.title
         dedication = words.dedication
         letter = words.letter
+        style = words.style
         year = Calendar.current.component(.year, from: months.last?.start ?? Date())
         pages = months.compactMap { month in
             // Best first; what the user put in the globe comes before that.
@@ -48,6 +50,7 @@ struct StoryWords: Codable, Equatable {
     /// By `key`.
     var lines: [String: String] = [:]
     var mains: [String: String] = [:]
+    var style = GlobeStyle.ormolu
 
     static let lines = [
         "The year began quietly, with you beside me.",
@@ -67,6 +70,19 @@ struct StoryWords: Codable, Equatable {
     static func key(_ month: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month], from: month)
         return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+    }
+
+    init() {}
+
+    /// Whatever an older version didn't save keeps its usual value.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? title
+        dedication = try c.decodeIfPresent(String.self, forKey: .dedication) ?? dedication
+        letter = try c.decodeIfPresent(String.self, forKey: .letter) ?? letter
+        lines = try c.decodeIfPresent([String: String].self, forKey: .lines) ?? lines
+        mains = try c.decodeIfPresent([String: String].self, forKey: .mains) ?? mains
+        style = (try? c.decodeIfPresent(GlobeStyle.self, forKey: .style)) ?? style
     }
 
     private static var file: URL {

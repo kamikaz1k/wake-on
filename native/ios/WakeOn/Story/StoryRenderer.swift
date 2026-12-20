@@ -36,6 +36,79 @@ final class StoryRenderer {
 
     func has(_ key: String) -> Bool { pictures[key] != nil }
 
+    // MARK: The ornate globes
+
+    private lazy var kit = GlobeKit(device: device)
+    private var scene: GlobeScene?
+    /// When the globe in use was ready, to fade it in.
+    private var sceneSince = 0.0
+    private var insides: [String: (inside: GlobeInside, since: Double)] = [:]
+    private var engravings: [String: MTLTexture] = [:]
+    private lazy var empty = kit.flatMap { GlobeInside(photo: nil, people: nil, trees: $0.trees, device: device) }
+    /// How much of the screen's detail the live globe is drawn in, as the phone can keep up.
+    private(set) var detail = 0.62
+    private var pace = 0.0, changed = 0.0
+
+    func shake() { scene?.shake() }
+    func feel(acceleration: SIMD3<Double>, turning: SIMD3<Double>) { scene?.feel(acceleration: acceleration, turning: turning) }
+
+    /// A globe of its own for the film, with more snow, so the one on screen isn't disturbed.
+    func filmGlobe(_ style: GlobeStyle) -> GlobeScene? { kit.flatMap { kit in kit.design(style).flatMap { GlobeScene($0, kit: kit, quality: .film) } } }
+
+    /// Draws the globe for a moment in the book, for the sprite that shows it. `film`: its globe.
+    private func globe(_ moment: StoryStage.Moment, of stage: StoryStage, dt: Double, now: Double, size: CGSize, film: GlobeScene?, into commands: MTLCommandBuffer) {
+        guard moment.alpha > 0, let globe = film ?? scene, globe.design.style == stage.book.style, let empty else { return }
+        let (photo, words) = stage.contents(moment.index), standing = photo.flatMap { insides[$0] }
+        let seen = standing.map { film != nil ? 1 : StoryStage.ease((now - $0.since) / Self.fade) } ?? 0
+        if engravings[words] == nil, let image = globe.design.engraving(words) { engravings[words] = GlobeInside.texture(device, image) }
+        let scale = film == nil ? detail : 1
+        guard let texture = globe.draw(standing?.inside ?? empty, seen: seen, words: engravings[words], yaw: moment.yaw, dt: dt,
+                                       width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, into: commands) else { return }
+        pictures["globe"] = Picture(texture: texture, since: film == nil ? sceneSince : -.infinity)
+        if film == nil {
+            commands.addCompletedHandler { [weak self] buffer in
+                let spent = buffer.gpuEndTime - buffer.gpuStartTime
+                Task { @MainActor in self?.keepPace(spent) }
+            }
+        }
+    }
+
+    /// Less detail if the phone can't draw it sixty times a second, more if it easily can.
+    private func keepPace(_ spent: Double) {
+        pace = pace == 0 ? spent : pace * 0.95 + spent * 0.05
+        let now = CACurrentMediaTime()
+        guard now - changed > 1.5 else { return }
+        let wanted = pace > 0.0135 ? max(detail * 0.88, 0.4) : pace < 0.007 ? min(detail * 1.1, 0.8) : detail
+        changed = now
+        guard wanted != detail else { return }
+        VoiceSessionController.appLog(String(format: "story_globe gpu_ms=%.1f detail=%.2f->%.2f", pace * 1000, detail, wanted))
+        (detail, pace) = (wanted, 0)
+    }
+
+    /// Gets the book's style ready, and lets go of what another one needed.
+    private func dress(_ book: StoryBook) async {
+        func forget(_ prefixes: [String]) {
+            for p in prefixes {
+                asked = asked.filter { !$0.hasPrefix(p) }
+                pictures = pictures.filter { !$0.key.hasPrefix(p) }
+            }
+        }
+        guard book.style != .classic else {
+            (scene, insides, engravings) = (nil, [:], [:])
+            forget(["inside-", "globe"])
+            return
+        }
+        forget(["main-", "cut-"])
+        guard scene?.design.style != book.style, let kit, await kit.load(book.style), !Task.isCancelled, let design = kit.design(book.style) else { return }
+        scene = GlobeScene(design, kit: kit, quality: .live)
+        scene?.shake(after: Self.fade)   // once it can be seen
+        // The one before fades into it.
+        pictures["globe-before"] = pictures["globe"]
+        pictures["globe"] = nil
+        engravings = [:]
+        (sceneSince, pace, changed) = (CACurrentMediaTime(), 0, CACurrentMediaTime())
+    }
+
     /// `still`: no fade, for words that change while they show.
     func set(_ key: String, _ image: CGImage?, still: Bool = false) {
         guard let image, let canvas = StoryArt.canvas(image.width, image.height) else { return }
@@ -59,11 +132,22 @@ final class StoryRenderer {
             set(key, await Task.detached(priority: .userInitiated) { image() }.value)
         }
         words(book)
+        await dress(book)
         let globes = book.pages.map(\.main), small = globes + book.pages.flatMap { $0.photos.dropFirst() }
         let total = Double(globes.count + small.count)
         var done = 0.0
         for id in globes where !Task.isCancelled {
-            if asked.insert("main-\(id)").inserted {
+            if book.style != .classic {
+                if asked.insert("inside-\(id)").inserted {
+                    if let kit, let globe = await StoryArt.globe(id, behind: true) {
+                        let trees = kit.trees, device = device
+                        let inside = await Task.detached(priority: .userInitiated) { GlobeInside(photo: globe.behind ?? globe.photo, people: globe.people, trees: trees, device: device) }.value
+                        insides[id] = inside.map { ($0, CACurrentMediaTime()) }
+                    } else {
+                        asked.remove("inside-\(id)")
+                    }
+                }
+            } else if asked.insert("main-\(id)").inserted {
                 if let globe = await StoryArt.globe(id) {
                     set("main-\(id)", globe.photo)
                     set("cut-\(id)", globe.people)
@@ -102,9 +186,13 @@ final class StoryRenderer {
     }
 
     /// Nil when there's nothing to draw into.
-    func encode(_ draws: [StoryDraw], to pass: MTLRenderPassDescriptor, height: Double) -> MTLCommandBuffer? {
+    func encode(_ draws: [StoryDraw], to pass: MTLRenderPassDescriptor, height: Double, globe: (moment: StoryStage.Moment, stage: StoryStage, dt: Double, now: Double, film: GlobeScene?)? = nil) -> MTLCommandBuffer? {
         let sprites = draws.map(\.sprite)
-        guard let buffer = queue.makeCommandBuffer(), let encoder = buffer.makeRenderCommandEncoder(descriptor: pass),
+        guard let buffer = queue.makeCommandBuffer() else { return nil }
+        if let globe, let target = pass.colorAttachments[0].texture {
+            self.globe(globe.moment, of: globe.stage, dt: globe.dt, now: globe.now, size: CGSize(width: target.width, height: target.height), film: globe.film, into: buffer)
+        }
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass),
               let data = device.makeBuffer(bytes: sprites, length: MemoryLayout<StorySprite>.stride * sprites.count) else { return nil }
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBuffer(data, offset: 0, index: 0)

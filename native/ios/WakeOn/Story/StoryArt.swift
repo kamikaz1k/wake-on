@@ -11,12 +11,13 @@ enum StoryArt {
     private static let context = CIContext(options: [.cacheIntermediates: false])
     static let ink = UIColor(red: 0.13, green: 0.19, blue: 0.36, alpha: 1)
 
-    struct Globe { var photo: CGImage; var people: CGImage? }
+    /// `behind`: the photo without its people, for a card that stands well behind them.
+    struct Globe { var photo: CGImage; var people: CGImage?; var behind: CGImage? }
 
     // MARK: Photos
 
     /// The photo for a globe, and its people cut out when Vision finds them.
-    static func globe(_ id: String) async -> Globe? {
+    static func globe(_ id: String, behind: Bool = false) async -> Globe? {
         guard let image = await load(id, side: 1800) else { return nil }
         return await Task.detached(priority: .userInitiated) { () -> Globe? in
             let crop = square(around: faces(image), in: CGSize(width: image.width, height: image.height))
@@ -25,7 +26,7 @@ enum StoryArt {
             // Softer behind them, so the cut-out stands in front.
             let soft = CIImage(cgImage: photo).clampedToExtent().applyingGaussianBlur(sigma: 5)
                 .cropped(to: CGRect(x: 0, y: 0, width: photo.width, height: photo.height))
-            return Globe(photo: context.createCGImage(soft, from: soft.extent) ?? photo, people: people)
+            return Globe(photo: context.createCGImage(soft, from: soft.extent) ?? photo, people: people, behind: behind ? without(people, photo: photo) : nil)
         }.value
     }
 
@@ -100,6 +101,50 @@ enum StoryArt {
         let edge = paper.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: clear, kCIInputMaskImageKey: wide])
         let people = source.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: edge, kCIInputMaskImageKey: mask])
         return context.createCGImage(people, from: extent)
+    }
+
+    /// The photo with its people painted out by the colours round them, softly: they stand in front
+    /// of the card, and shouldn't be seen on it too.
+    static func without(_ people: CGImage, photo: CGImage) -> CGImage? {
+        let source = CIImage(cgImage: photo), extent = source.extent, clear = CIImage(color: .clear).cropped(to: extent)
+        let alpha = CIImage(cgImage: people).applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 1), "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 1), "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1)])
+        let mask = alpha.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 12]).cropped(to: extent)
+        let rest = clear.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: source, kCIInputMaskImageKey: mask])
+        func spread(_ sigma: Double) -> CIImage { rest.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: extent) }
+        // Near colours where there are some, further ones in the middle of someone large.
+        let near = spread(36), far = spread(170).unpremultiplyingAlpha().settingAlphaOne(in: extent)
+        let fill = near.unpremultiplyingAlpha().settingAlphaOne(in: extent).applyingFilter("CIBlendWithAlphaMask", parameters: [
+            kCIInputBackgroundImageKey: far, kCIInputMaskImageKey: near.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 4)])])
+        let soft = source.clampedToExtent().applyingGaussianBlur(sigma: 4).cropped(to: extent)
+        let image = fill.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: soft, kCIInputMaskImageKey: mask.applyingGaussianBlur(sigma: 8).cropped(to: extent)])
+        return context.createCGImage(image, from: extent)
+    }
+
+    /// A photo printed on a card with an arched top and a cream edge. Blank without one.
+    static func card(_ photo: CGImage?, shape: CGFloat) -> CGImage? {
+        let w: CGFloat = 1024, h = (w * shape).rounded(), edge: CGFloat = 13
+        guard let c = canvas(Int(w), Int(h)) else { return nil }
+        func arch(_ inset: CGFloat) -> CGPath {
+            let path = CGMutablePath(), r = w / 2 - inset
+            path.move(to: CGPoint(x: inset, y: 0))
+            path.addLine(to: CGPoint(x: inset, y: h - inset - r))
+            path.addArc(center: CGPoint(x: w / 2, y: h - inset - r), radius: r, startAngle: .pi, endAngle: 0, clockwise: true)
+            path.addLine(to: CGPoint(x: w - inset, y: 0))
+            path.closeSubpath()
+            return path
+        }
+        c.setFillColor(red: 0.965, green: 0.945, blue: 0.90, alpha: 1)
+        c.addPath(arch(2))
+        c.fillPath()
+        guard let photo else { return c.makeImage() }
+        c.addPath(arch(edge))
+        c.clip()
+        c.interpolationQuality = .high
+        let side = max(w, h)
+        c.draw(photo, in: CGRect(x: (w - side) / 2, y: (h - side) / 2, width: side, height: side))
+        return c.makeImage()
     }
 
     static func canvas(_ width: Int, _ height: Int) -> CGContext? {

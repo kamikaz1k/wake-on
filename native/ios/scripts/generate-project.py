@@ -41,6 +41,8 @@ resources=[file('Resources/'+n, 'file') for n in ['encoder.onnx','decoder.onnx',
 resources+=[file('WakeOn/Assets.xcassets', 'folder.assetcatalog')]
 resources+=[file('WakeOn/PrivacyInfo.xcprivacy', 'text.xml')]
 resources+=[file(str(p.relative_to(root)), 'audio.wav') for p in sorted((root/'Resources/VisualizerSamples').glob('*.wav'))]
+# The storybook's snow globes, baked by scripts/globes/bake.js.
+resources+=[file(str(p.relative_to(root)), 'file') for p in sorted((root/'Resources/Globes').glob('*.globe'))]
 frameworks=[file('Vendor/build-ios-no-tts/'+p, 'wrapper.xcframework') for p in ['sherpa-onnx.xcframework','ios-onnxruntime/1.27.0/onnxruntime.xcframework']]
 # WebRTC is a dynamic framework: link it and embed it in the app bundle.
 webrtc=file('Vendor/WebRTC.xcframework', 'wrapper.xcframework')
