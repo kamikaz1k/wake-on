@@ -142,7 +142,7 @@ struct StoryStage {
     /// One ornament by itself, filling a square, to choose it by.
     func sample(_ photo: String, in design: OrnamentDesign, t: Double) -> [StoryDraw] {
         var out: [StoryDraw] = []
-        bauble(photo, 0, 0.09, 0.30, t: t, shown: { _ in 1 }, into: &out, design: design)
+        bauble(photo, 0, 0.10, 0.34, t: t, shown: { _ in 1 }, into: &out, design: design)
         return out
     }
 

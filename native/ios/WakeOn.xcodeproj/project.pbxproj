@@ -2017,6 +2017,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>64C3BAFBA7F160B8D2BD9989</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryOrnamentsView.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>65AA1421743FE13342BBD60F</key>
 		<dict>
 			<key>fileRef</key>
@@ -3718,6 +3729,7 @@
 				<string>2E0FAB8CB86ABE8CFC909B28</string>
 				<string>DCC7FBEB793189C48F9BDFC9</string>
 				<string>3E3BA28A35EB1C6915304584</string>
+				<string>C30F1A4688D5E2EC2A62552A</string>
 				<string>B1AAB898A32B62533E5EC7A1</string>
 				<string>107DBD564D843AA202C0D4D4</string>
 				<string>6F18B041784D58E1A6B228DE</string>
@@ -3859,6 +3871,13 @@
 		<dict>
 			<key>fileRef</key>
 			<string>DEE377088D8B9DB080770AD8</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>C30F1A4688D5E2EC2A62552A</key>
+		<dict>
+			<key>fileRef</key>
+			<string>64C3BAFBA7F160B8D2BD9989</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
@@ -4332,6 +4351,7 @@
 				<string>FB1C8A9CAA1879DACA64C843</string>
 				<string>97261B9188E0DEB3E9B615E8</string>
 				<string>3BC028DCA2A8081B558F3D18</string>
+				<string>64C3BAFBA7F160B8D2BD9989</string>
 				<string>17F0C99320C5272A247805FA</string>
 				<string>6677A4AFA1D21BEB31CCCE1E</string>
 				<string>82778DD0335590E0FFB7FE92</string>

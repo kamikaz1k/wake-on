@@ -104,6 +104,39 @@ final class StoryBookTests: XCTestCase {
         XCTAssertEqual(book().cover, before.cover, "not with a photo that's no longer in the book")
     }
 
+    /// All five designs on every page, whatever is swapped; one photo, a page or the whole book can
+    /// be changed, and it is remembered.
+    func testPhotosHangInAMixOfDesignsUntilChosen() throws {
+        var words = StoryWords()
+        func book() -> StoryBook { StoryBook(months: months(), words: words) }
+        let mixed = book()
+        for page in mixed.pages { XCTAssertEqual(Set(page.photos.map(mixed.design)), Set(OrnamentDesign.allCases)) }
+        XCTAssertGreaterThan(Set(mixed.pages.map { mixed.design($0.main) }).count, 3, "the tree has a mix too")
+        XCTAssertTrue(words.hung(.book, nil, photo: nil, page: 1, of: mixed))
+        words.swap(mixed.pages[2], ornament: 1)
+        XCTAssertEqual(book().designs, mixed.designs, "swapping changes no design")
+
+        let one = mixed.pages[3].photos[2], other = OrnamentDesign.allCases.first { $0 != mixed.design(one) }!
+        words.hang([one], in: other, book: book())
+        XCTAssertEqual(book().designs.filter { mixed.designs[$0.key] != $0.value }, [one: other], "only that one")
+        XCTAssertTrue(words.hung(.photo, other, photo: one, page: 4, of: book()))
+        XCTAssertFalse(words.hung(.book, nil, photo: nil, page: 4, of: book()))
+
+        words.hang(book().hung(on: 6), in: .crystal, book: book())
+        XCTAssertEqual(Set(book().pages[5].photos.map(book().design)), [.crystal])
+        XCTAssertEqual(book().pages[6].photos.map(book().design), mixed.pages[6].photos.map(mixed.design), "not the next page")
+        XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: JSONEncoder().encode(words)), words)
+
+        words.hangAll(in: .silvered)
+        XCTAssertEqual(Set(book().designs.values), [.silvered], "the whole book, the ones chosen before too")
+        words.hang(book().hung(on: 6), in: nil, book: book())
+        XCTAssertEqual(Set(book().pages[5].photos.map(book().design)).count, 5, "one page mixed again")
+        XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: JSONEncoder().encode(words)), words)
+        words.hangAll(in: nil)
+        XCTAssertEqual(book().designs, mixed.designs)
+        XCTAssertNil(try JSONDecoder().decode(StoryWords.self, from: Data("{}".utf8)).allOrnaments, "a book from before is a mix")
+    }
+
     /// Every ornament on every page answers a finger a little off its middle, or on its neck.
     func testEveryOrnamentCanBeTapped() {
         for style in GlobeStyle.allCases {

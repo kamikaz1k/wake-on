@@ -4,13 +4,18 @@ import MetalKit
 import SwiftUI
 
 /// The finished book, full screen. Swipe to walk along it, tap an ornament to put it in the
-/// globe, shake the phone to make it snow, change the words, and share it as a video.
+/// globe, hold one to change what it hangs in, shake the phone to make it snow, change the words, and share it as a video.
 struct StoryBookView: View {
     let months: [StoryPicker.Month]
     @State private var words = StoryWords.load()
     @State private var player = StoryPlayer()
     @State private var editing = false
     @State private var filming = false
+    @State private var choosing = false
+    /// The ornament that was held, and when: lifting the finger again isn't a tap.
+    @State private var held: String?
+    @State private var heldAt = Date.distantPast
+    @GestureState private var touch: CGPoint?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -26,18 +31,23 @@ struct StoryBookView: View {
                         .onChanged { player.drag($0.translation.width / proxy.size.width) }
                         .onEnded { player.release($0.predictedEndTranslation.width / proxy.size.width) })
                     .simultaneousGesture(SpatialTapGesture().onEnded { tap($0.location, in: proxy.size) })
+                    // A long press doesn't say where; the touch under it does.
+                    .simultaneousGesture(DragGesture(minimumDistance: 0).updating($touch) { value, touch, _ in touch = value.startLocation })
+                    .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in if let touch { hold(touch, in: proxy.size) } })
             }
             .ignoresSafeArea()
             .accessibilityElement()
             .accessibilityLabel(player.description)
             .accessibilityAdjustableAction { player.turn($0 == .increment ? 1 : -1) }
+            .accessibilityAction(named: "Change the Ornaments") { choosing = true }
             .accessibilityIdentifier("story-book")
             .toolbar {
                 // On the snow, clear of the garland.
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("story-close")
                     Spacer()
-                    Menu("Change the Globe", systemImage: "paintpalette") {
+                    Menu("Change the Look", systemImage: "paintpalette") {
+                        Button("Ornaments…", systemImage: "circle.hexagongrid") { held = nil; choosing = true }.accessibilityIdentifier("story-ornaments")
                         Picker("Globe", selection: $words.style) {
                             ForEach(GlobeStyle.allCases) { Text($0.name).tag($0) }
                         }
@@ -65,12 +75,28 @@ struct StoryBookView: View {
         }
         .onAppear { player.watchForShakes(true) }
         .onDisappear { player.watchForShakes(false) }
+        .onChange(of: player.page) { held = nil }
+        .sheet(isPresented: $choosing) {
+            StoryOrnamentsView(words: $words, book: book, page: player.page, photo: held, renderer: player.renderer)
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: heldAt)
         .sheet(isPresented: $editing) { StoryWordsView(words: $words, book: book) }
         .sheet(isPresented: $filming) { if let renderer = player.renderer { StoryFilmSheet(book: book, renderer: renderer) } }
         .sensoryFeedback(.impact(weight: .light), trigger: player.page)
     }
 
+    private func hold(_ point: CGPoint, in size: CGSize) {
+        guard !player.flying, let (page, ornament) = player.ornament(at: point, in: size) else { return }
+        let book = book, photos = page == 0 ? book.cover : book.pages[page - 1].photos
+        guard photos.indices.contains(ornament + 1) else { return }
+        (held, heldAt, choosing) = (photos[ornament + 1], Date(), true)
+    }
+
     private func tap(_ point: CGPoint, in size: CGSize) {
+        // Lifted after holding one.
+        guard Date().timeIntervalSince(heldAt) > 1.5 || !choosing else { return }
         guard let (page, ornament) = player.ornament(at: point, in: size) else { return player.shake() }
         guard !player.flying else { return }
         if !reduceMotion { player.bring(ornament, of: page) }
