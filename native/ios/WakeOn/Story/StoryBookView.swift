@@ -7,7 +7,13 @@ import SwiftUI
 /// globe, hold one to change what it hangs in, shake the phone to make it snow, change the words, and share it as a video.
 struct StoryBookView: View {
     let months: [StoryPicker.Month]
+    /// Opened to choose the cover's photo, and closed again after.
+    var onlyCover = false
     @State private var words = StoryWords.load()
+    /// Seen in the cover's globe, but not chosen yet.
+    @State private var trying: StoryCoverPick?
+    /// The grid over it moves, and needs the phone's time more.
+    @State private var scrolling = false
     @State private var player = StoryPlayer()
     @State private var editing = false
     @State private var filming = false
@@ -25,11 +31,18 @@ struct StoryBookView: View {
     private static let under = PresentationDetent.fraction(0.36)
 
     private var book: StoryBook { StoryBook(months: months, words: words) }
+    /// With what's being tried on.
+    private var tried: StoryWords {
+        guard let trying else { return words }
+        var words = words
+        if case let .photo(id) = trying { words.putOnCover(id, book: book) } else { words.putOnCover(nil, book: book) }
+        return words
+    }
 
     var body: some View {
         NavigationStack {
             GeometryReader { proxy in
-                StoryMetalView(player: player, paused: scenePhase != .active || filming || editing, still: reduceMotion)
+                StoryMetalView(player: player, paused: scenePhase != .active || filming || editing || scrolling, calm: covering, still: reduceMotion)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 8)
                         .onChanged { player.drag($0.translation.width / proxy.size.width) }
@@ -71,6 +84,7 @@ struct StoryBookView: View {
         }
         .presentationBackground(StoryStorm.sky)
         .task {
+            if onlyCover { covering = true }
             await player.open(book)
             #if DEBUG
             // `-story-film`: make the video straight away.
@@ -81,6 +95,12 @@ struct StoryBookView: View {
             words.save()
             player.change(to: book)
         }
+        .onChange(of: trying) { player.change(to: StoryBook(months: months, words: tried)) }
+        .onChange(of: covering) {
+            guard !covering else { return }
+            trying = nil
+            if onlyCover { dismiss() }
+        }
         .onAppear { player.watchForShakes(true) }
         .onDisappear { player.watchForShakes(false) }
         .onChange(of: player.page) { held = nil }
@@ -90,7 +110,10 @@ struct StoryBookView: View {
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
         .sheet(isPresented: $covering) {
-            StoryCoverView(words: $words, months: months)
+            StoryCoverView(months: months, shown: StoryBook(months: months, words: tried).cover.first, trying: $trying, scrolling: { scrolling = $0 }) {
+                words = tried
+                covering = false
+            }
                 .presentationDetents([Self.under, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: Self.under))
         }
@@ -136,8 +159,11 @@ final class StoryPlayer {
     @ObservationIgnored private var storm: StoryStorm? = StoryStorm()
     @ObservationIgnored private var opened = CACurrentMediaTime()
     @ObservationIgnored private var slowest = 0.0
+    @ObservationIgnored private var frames = 0
+    @ObservationIgnored private var late = 0
     /// Nothing can be seen to swipe or tap yet.
     private var hidden: Bool { storm?.covers == true }
+    var storming: Bool { storm != nil }
     /// An ornament on its way into the globe. The book stays as it was until it gets there.
     private struct Trip { var page: Int, ornament: Int, photo: String? = nil, next: StoryBook? = nil, left: Double, arrived: Double? = nil }
     @ObservationIgnored private var trip: Trip?
@@ -292,7 +318,12 @@ final class StoryPlayer {
             VoiceSessionController.appLog("story_open page=\(page) ms=\(Int((now - opened) * 1000)) slowest_frame_ms=\(Int(slowest * 1000))")
             slowest = 0
         }
-        if storm.over { VoiceSessionController.appLog("story_clear slowest_frame_ms=\(Int(slowest * 1000))") }
+        frames += 1
+        if dt > 0.025 { late += 1 }
+        if storm.over {
+            let cost = (renderer?.stormCost ?? []).sorted()
+            VoiceSessionController.appLog("story_clear slowest_frame_ms=\(Int(slowest * 1000)) frames=\(frames) late=\(late)" + (cost.isEmpty ? "" : String(format: " gpu_ms=%.1f worst=%.1f", cost[cost.count / 2] * 1000, cost[cost.count * 95 / 100] * 1000)))
+        }
         self.storm = storm.over ? nil : storm
     }
 
@@ -345,6 +376,8 @@ final class StoryPlayer {
 private struct StoryMetalView: UIViewRepresentable {
     let player: StoryPlayer
     let paused: Bool
+    /// Half as often, when something else is being looked at too.
+    let calm: Bool
     let still: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(player) }
@@ -362,17 +395,20 @@ private struct StoryMetalView: UIViewRepresentable {
 
     func updateUIView(_ view: MTKView, context: Context) {
         context.coordinator.still = still
+        context.coordinator.calm = calm
         view.isPaused = paused
     }
 
     @MainActor
     final class Coordinator: NSObject, MTKViewDelegate {
         let player: StoryPlayer
-        var still = false
+        var still = false, calm = false
         init(_ player: StoryPlayer) { self.player = player }
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
         func draw(in view: MTKView) {
-            let size = view.drawableSize
+            let size = view.drawableSize, calm = calm && !player.storming, rate = calm ? 30 : 60
+            if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
+            player.renderer?.calm = calm
             guard size.width > 0, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
                   let commands = player.draw(to: pass, now: CACurrentMediaTime(), height: size.height / size.width, still: still) else { return }
             commands.present(drawable)

@@ -1,57 +1,93 @@
-import Photos
 import SwiftUI
 
-/// Chooses the photo in the cover's globe, from the whole year and not only the book. Over the open
-/// book, the globe shows each one as it's tapped.
+/// What the cover's globe could show: a photo, or the one it has when nobody picks.
+enum StoryCoverPick: Equatable { case photo(String), usual }
+
+/// Chooses the photo in the cover's globe, from the whole year and not only the book. It's under
+/// the open book's globe, which shows each one as it's tapped. Nothing changes until it's used.
 struct StoryCoverView: View {
-    @Binding var words: StoryWords
-    let months: [StoryPicker.Month]
-    @ObservedObject private var scanner = StoryScanner.shared
+    /// The one in the globe now.
+    let shown: String?
+    @Binding var trying: StoryCoverPick?
+    let use: () -> Void
+    /// Whether the grid is on its way, for whoever draws behind it.
+    let scrolling: (Bool) -> Void
+    @State private var months: [StoryMonthPhotos]
     @Environment(\.dismiss) private var dismiss
 
-    private var chosen: String? { StoryBook(months: months, words: words).cover.first }
+    init(months: [StoryPicker.Month], shown: String?, trying: Binding<StoryCoverPick?>, scrolling: @escaping (Bool) -> Void, use: @escaping () -> Void) {
+        (self.shown, _trying, self.scrolling, self.use) = (shown, trying, scrolling, use)
+        // Once: it's a search through the whole year.
+        _months = State(initialValue: StoryScanner.shared.all(in: months).filter { !$0.photos.isEmpty })
+    }
 
     var body: some View {
-        let chosen = chosen
         NavigationStack {
             ScrollViewReader { scroll in
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4), spacing: 2, pinnedViews: .sectionHeaders) {
                         ForEach(months) { month in
-                            let photos = scanner.all(in: month)
-                            if !photos.isEmpty {
-                                Section {
-                                    ForEach(photos) { photo in tile(photo, on: photo.id == chosen) }
-                                } header: {
-                                    Text(month.start.formatted(.dateTime.month(.wide).year()))
-                                        .font(.headline)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal).padding(.vertical, 6)
-                                        .background(.bar)
+                            Section {
+                                ForEach(month.photos) { photo in
+                                    StoryTile(photo: photo, on: photo.id == shown) { trying = .photo(photo.id) }
+                                        .equatable()
+                                        .accessibilityIdentifier("story-cover-photo")
                                 }
+                            } header: {
+                                Text(month.start.formatted(.dateTime.month(.wide).year()))
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal).padding(.vertical, 6)
+                                    .background(.bar)
                             }
                         }
                     }
                 }
                 .contentMargins(.bottom, 24, for: .scrollContent)
-                .onAppear { scroll.scrollTo(chosen, anchor: .center) }
+                .modifier(Scrolling(tell: scrolling))
+                .onAppear { scroll.scrollTo(shown, anchor: .center) }
             }
             .navigationTitle("Cover Photo")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Reset") { words.putOnCover(nil, book: StoryBook(months: months, words: words)) }
-                        .disabled(words.coverPick == nil)
-                        .accessibilityIdentifier("story-cover-reset")
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.accessibilityIdentifier("story-cover-cancel") }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Use") { use() }.disabled(trying == nil).accessibilityIdentifier("story-cover-use")
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .secondaryAction) {
+                    Button("Show the Suggested One", systemImage: "arrow.uturn.backward") { trying = .usual }.accessibilityIdentifier("story-cover-reset")
+                }
             }
         }
-        .sensoryFeedback(.selection, trigger: chosen)
+        .task { await StoryLibrary.shared.warm(months.flatMap { $0.photos.map(\.id) }) }
+        .sensoryFeedback(.selection, trigger: shown)
+        .onDisappear { scrolling(false) }
     }
 
-    private func tile(_ photo: StoryPhoto, on: Bool) -> some View {
-        Button { words.putOnCover(photo.id, book: StoryBook(months: months, words: words)) } label: {
+    private struct Scrolling: ViewModifier {
+        let tell: (Bool) -> Void
+        func body(content: Content) -> some View {
+            if #available(iOS 18, *) { content.onScrollPhaseChange { _, phase in tell(phase != .idle) } } else { content }
+        }
+    }
+}
+
+/// A month's photos, oldest first.
+struct StoryMonthPhotos: Identifiable {
+    let start: Date, photos: [StoryPhoto]
+    var id: Date { start }
+}
+
+/// A photo in a grid to choose from.
+struct StoryTile: View, Equatable {
+    let photo: StoryPhoto
+    let on: Bool
+    let choose: () -> Void
+
+    nonisolated static func == (a: StoryTile, b: StoryTile) -> Bool { a.photo.id == b.photo.id && a.on == b.on }
+
+    var body: some View {
+        Button(action: choose) {
             Color.clear.aspectRatio(1, contentMode: .fit)
                 .overlay { StoryImage(id: photo.id, side: 300, frees: true).scaledToFill() }
                 .clipped()
@@ -69,7 +105,5 @@ struct StoryCoverView: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Photo from \(photo.date.formatted(date: .long, time: .shortened))")
         .accessibilityAddTraits(on ? .isSelected : [])
-        .accessibilityIdentifier("story-cover-photo")
-        .id(photo.id)
     }
 }

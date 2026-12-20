@@ -69,12 +69,16 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    of the fog alone. `story_open` and `story_clear` in the app log say how long it took and the
    slowest frame.
    **Cover photo (built):** any photo of the year can be in the cover's globe (`StoryCoverView`),
-   from the list of months or, over the open book, Change the Look › Cover Photo…, where the globe
-   shows each one as it's tapped: snow whirls up over the old photo and settles on the new one
-   (`StoryPlayer.Change`). Kept in `StoryWords.coverPick`; Reset goes back to the last month's.
+   from the list of months or Change the Look › Cover Photo…. Both open the grid under the book's
+   own globe, which tries on each photo that's tapped; Use keeps it, Cancel or a swipe down doesn't.
+   The globe rests while the grid scrolls, and `StoryLibrary` looks photos up off the main thread.
    **Live Photos (built):** one that's in an ornate globe moves (`StoryClip`). The photo shows
    first; then its video is fetched, held steady against the photo, trimmed to the part where the
-   phone was still, its people cut out of every frame, and its end dissolved into its beginning.
+   phone was still, its people cut out of every frame, and its end dissolved into its
+   beginning; people go there and back instead, as a dissolve gives them two heads. `StoryHolder`
+   holds it still: Vision finds only whole pixels of a small copy, which showed as hops of 2 to 4
+   on the phone, so it follows the edges from there, against the video's middle frame, to a small
+   part of one (0.14 of 640 in the test). Past the frame's edge, the edge goes on.
    That's kept as a small video in Caches (three squares side by side: what's behind the people, the
    people, their outline), so it's worked out once. `StoryClipPlayer` decodes it a few frames ahead
    into the card's and the cut-out's textures, and moves the outline snow lies on. The film plays

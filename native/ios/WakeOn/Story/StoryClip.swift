@@ -7,7 +7,8 @@ import UIKit
 import Vision
 
 /// A Live Photo made ready to move in a globe: the same crop as its photo, held steady against it,
-/// its people cut out of every frame, and the end running into the beginning. It's worked out once,
+/// its people cut out of every frame, and no end to it: a scene's end runs into its beginning, and
+/// people go there and back, as nobody may have two heads for a moment. It's worked out once,
 /// on the phone, and kept as a small video: up to three squares side by side, what's behind the
 /// people, the people, and where they are.
 enum StoryClip {
@@ -16,14 +17,14 @@ enum StoryClip {
     static let overlap = 12
     private static let context = CIContext(options: [.cacheIntermediates: false])
 
-    enum Failure: Error { case notLive, shape, short, shaky, people, writing }
+    enum Failure: Error { case notLive, shape(video: CGSize, photo: CGFloat), short, shaky, people, writing }
 
     private static var folder: URL { FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("story-clips", isDirectory: true) }
 
     /// The clip for a photo, made if it isn't there yet.
     static func file(_ id: String, as globe: StoryArt.Cut) async throws -> URL {
         guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject, asset.mediaSubtypes.contains(.photoLive) else { throw Failure.notLive }
-        let c = globe.crop, key = "2 \(id) \(asset.modificationDate?.timeIntervalSince1970 ?? 0) \(Int(c.minX * 1000)) \(Int(c.minY * 1000)) \(Int(c.width * 1000)) \(globe.people)"
+        let c = globe.crop, key = "3 \(id) \(asset.modificationDate?.timeIntervalSince1970 ?? 0) \(Int(c.minX * 1000)) \(Int(c.minY * 1000)) \(Int(c.width * 1000)) \(globe.people)"
         let name = SHA256.hash(data: Data(key.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
         let url = folder.appendingPathComponent(name).appendingPathExtension("mov")
         if FileManager.default.fileExists(atPath: url.path) { return url }
@@ -54,33 +55,61 @@ enum StoryClip {
         upright.frameDuration = CMTime(value: 1, timescale: CMTimeScale(fps))
         let shape = CGFloat(globe.still.width) / CGFloat(globe.still.height)
         // A photo that was cropped later shows something else than its video.
-        guard abs(size.width / size.height / shape - 1) < 0.06 else { throw Failure.shape }
-        let reader = try AVAssetReader(asset: asset), output = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
-        output.videoComposition = upright
-        output.alwaysCopiesSampleData = false
-        reader.add(output)
-        guard reader.startReading() else { throw reader.error ?? Failure.notLive }
-        defer { reader.cancelReading() }
+        guard abs(size.width / size.height / shape - 1) < 0.06 else { throw Failure.shape(video: size, photo: shape) }
+        /// Every few frames, one after the other.
+        func each(_ work: ([Sample]) async throws -> Void) async throws {
+            let reader = try AVAssetReader(asset: asset), output = AVAssetReaderVideoCompositionOutput(videoTracks: [track], videoSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+            output.videoComposition = upright
+            output.alwaysCopiesSampleData = false
+            reader.add(output)
+            guard reader.startReading() else { throw reader.error ?? Failure.notLive }
+            defer { reader.cancelReading() }
+            var n = 0
+            while n < 4 * fps {
+                let samples = (0..<atOnce).compactMap { _ in output.copyNextSampleBuffer().flatMap(Sample.init) }
+                guard !samples.isEmpty else { break }
+                try await work(samples)
+                n += samples.count
+            }
+        }
 
         var mark = CACurrentMediaTime()
         func lap() -> Double { defer { mark = CACurrentMediaTime() }; return CACurrentMediaTime() - mark }
-        // Every frame, moved to where the photo was taken from.
-        var frames: [(image: CGImage, off: CGFloat)] = []
-        while frames.count < 4 * fps {
-            let samples = (0..<atOnce).compactMap { _ in output.copyNextSampleBuffer().map(Sample.init) }
-            guard !samples.isEmpty else { break }
-            frames += try await together(samples.count) { i in
-                guard let buffer = CMSampleBufferGetImageBuffer(samples[i].buffer) else { throw Failure.writing }
-                return try square(CIImage(cvPixelBuffer: buffer), as: globe)
+        // Where the phone was pointed in every frame: each is held against the middle one, and that
+        // one against the photo, which looks a little different from its video.
+        var grays: [StoryHolder.Gray] = []
+        try await each { samples in
+            grays += try await together(samples.count) { try gray(CIImage(cvPixelBuffer: samples[$0].image), like: size) }
+        }
+        guard grays.count > 2 else { throw Failure.short }
+        let seen = grays, holder = StoryHolder(seen[seen.count / 2]), still = try gray(CIImage(cgImage: globe.still), like: size)
+        let photoHold = StoryHolder(still).find(in: seen[seen.count / 2]) ?? StoryHold()
+        var holds: [StoryHold?] = []
+        for from in stride(from: 0, to: seen.count, by: atOnce) {
+            holds += try await together(min(atOnce, seen.count - from)) { k in
+                from + k == seen.count / 2 ? photoHold : holder.find(in: seen[from + k]).map { $0.after(photoHold) }
             }
         }
-        let cropped = lap()
         // The phone comes up before the photo and goes down after it: only the part that's held.
-        guard let kept = steady(frames.map(\.off)) else { throw Failure.shaky }
-        guard kept.count >= fps + overlap else { throw Failure.short }
-        let shots = frames[kept].map(\.image), photo = frames.count / 2 - kept.lowerBound
-        frames = []
-        let masks = globe.people ? try await masks(shots, find) : [], found = lap()
+        let small = SIMD2(Double(seen[0].width), Double(seen[0].height))
+        guard let kept = steady(holds.map { hold in hold.map { CGFloat(max(abs($0.move.x) / small.x, abs($0.move.y) / small.y, abs($0.turn.x - 1), abs($0.turn.y))) } ?? 1 }) else { throw Failure.shaky }
+        guard kept.count >= fps + (globe.people ? 0 : overlap) else { throw Failure.short }
+        grays = []
+        let held = holds
+        var shots: [CGImage] = [], n = 0
+        try await each { samples in
+            let from = n
+            n += samples.count
+            let wanted = samples.indices.filter { kept.contains(from + $0) }
+            shots += try await together(wanted.count) { k in
+                let i = wanted[k]
+                return try square(CIImage(cvPixelBuffer: samples[i].image), as: globe, held: held[from + i] ?? StoryHold(), small: small)
+            }
+        }
+        guard shots.count == kept.count else { throw Failure.short }
+        let photo = holds.count / 2 - kept.lowerBound, pictures = shots
+        let cropped = lap()
+        let masks = globe.people ? try await masks(pictures, find) : [], found = lap()
 
         let wide = side * (globe.people ? 3 : 1)
         let writer = try AVAssetWriter(outputURL: url, fileType: .mov)
@@ -95,26 +124,20 @@ enum StoryClip {
         guard writer.startWriting() else { throw writer.error ?? Failure.writing }
         defer { if writer.status == .writing { writer.cancelWriting() } }
         writer.startSession(atSourceTime: .zero)
-        let count = shots.count - overlap
+        let order = globe.people ? thereAndBack(pictures.count, from: photo) : round(pictures.count, from: photo), count = order.count
         guard let pool = adaptor.pixelBufferPool else { throw Failure.writing }
         let target = Pool(pool: pool)
         for from in stride(from: 0, to: count, by: atOnce) {
             let made = try await together(min(atOnce, count - from)) { k in
-                // Starting from the moment of the photo, so it only begins to move.
-                let i = (photo + from + k) % count
                 var buffer: CVPixelBuffer?
                 guard CVPixelBufferPoolCreatePixelBuffer(nil, target.pool, &buffer) == kCVReturnSuccess, let buffer else { throw Failure.writing }
                 CVPixelBufferLockBaseAddress(buffer, [])
                 defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
                 guard let canvas = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: wide, height: side, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer), space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { throw Failure.writing }
-                // It begins with what comes after its end, which gives way to the beginning.
-                if i < overlap {
-                    try squares(shots, masks, count + i, on: canvas, over: 1)
-                    try squares(shots, masks, i, on: canvas, over: CGFloat(i + 1) / CGFloat(overlap + 1))
-                } else {
-                    try squares(shots, masks, i, on: canvas, over: 1)
-                }
+                let shot = order[from + k]
+                try squares(pictures, masks, shot.frame, on: canvas, over: 1)
+                if shot.share > 0.02 { try squares(pictures, masks, shot.next, on: canvas, over: shot.share) }
                 return Frame(buffer: buffer)
             }
             for (k, frame) in made.enumerated() {
@@ -131,7 +154,36 @@ enum StoryClip {
 
     /// How many frames are worked on at the same time.
     private static let atOnce = 4
-    private struct Sample: @unchecked Sendable { let buffer: CMSampleBuffer }
+    private struct Sample: @unchecked Sendable {
+        let image: CVPixelBuffer, buffer: CMSampleBuffer
+        init?(_ buffer: CMSampleBuffer) { guard let image = CMSampleBufferGetImageBuffer(buffer) else { return nil }; (self.image, self.buffer) = (image, buffer) }
+    }
+
+    /// What's shown when: a frame, and how much of another lies over it.
+    struct Shot: Equatable { var frame: Int, next = 0, share: CGFloat = 0 }
+
+    /// All frames in a round, beginning with the photo's. The first come in over what follows the last.
+    static func round(_ frames: Int, from photo: Int) -> [Shot] {
+        let count = frames - overlap
+        return (0..<count).map { k in
+            let i = (photo + k) % count
+            return i < overlap ? Shot(frame: count + i, next: i, share: CGFloat(i + 1) / CGFloat(overlap + 1)) : Shot(frame: i)
+        }
+    }
+
+    /// To the last frame and back to the first, slowing down before each turn, from the photo's on.
+    static func thereAndBack(_ frames: Int, from photo: Int) -> [Shot] {
+        let slow = 10, last = Double(frames - 1), far = Double(slow) / 2
+        // From one end, speeding up to a frame at a time over `slow` of them.
+        let ends = (0..<slow).map { k in far * pow(Double(k) / Double(slow), 2) }, between = stride(from: far, through: last - far, by: 1)
+        let there = ends + between + ends.dropFirst().reversed().map { last - $0 }
+        let path = there + [last] + there.dropFirst().reversed()
+        let first = there.indices.min { abs(there[$0] - Double(photo)) < abs(there[$1] - Double(photo)) } ?? 0
+        return path.indices.map { k in
+            let at = path[(first + k) % path.count], frame = min(Int(at + 0.0001), frames - 1)
+            return Shot(frame: frame, next: min(frame + 1, frames - 1), share: CGFloat(max(at - Double(frame), 0)))
+        }
+    }
     private struct Frame: @unchecked Sendable { let buffer: CVPixelBuffer }
     private struct Pool: @unchecked Sendable { let pool: CVPixelBufferPool }
 
@@ -145,17 +197,32 @@ enum StoryClip {
         }
     }
 
-    /// A frame's part that's in the globe, and how far the phone had moved.
-    private static func square(_ image: CIImage, as globe: StoryArt.Cut) throws -> (image: CGImage, off: CGFloat) {
-        let size = image.extent.size, moved = shift(of: image, from: globe.still)
-        // From the top left there, from the bottom left here.
-        let crop = CGRect(x: globe.crop.minX * size.width, y: (1 - globe.crop.minY - globe.crop.height) * size.height, width: globe.crop.width * size.width, height: globe.crop.height * size.height)
-        let wanted = crop.offsetBy(dx: moved.x * size.width, dy: moved.y * size.height)
-        // No further than the frame goes.
-        let at = CGPoint(x: min(max(wanted.minX, 0), size.width - crop.width), y: min(max(wanted.minY, 0), size.height - crop.height))
-        let square = image.transformed(by: CGAffineTransform(translationX: -at.x, y: -at.y)).applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: CGFloat(side) / crop.width])
+    /// Small and gray, to see where things are.
+    private static func gray(_ image: CIImage, like size: CGSize) throws -> StoryHolder.Gray {
+        let scale = min(480 / max(size.width, size.height), 1), w = (size.width * scale).rounded(), h = (size.height * scale).rounded()
+        let small = image.clampedToExtent().applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: h / image.extent.height, kCIInputAspectRatioKey: (w / image.extent.width) / (h / image.extent.height)])
+        guard let made = context.createCGImage(small, from: CGRect(x: 0, y: 0, width: w, height: h), format: .L8, colorSpace: CGColorSpaceCreateDeviceGray()), let gray = StoryHolder.Gray(made) else { throw Failure.writing }
+        return gray
+    }
+
+    /// A frame's part that's in the globe, where it was in the photo. `held`: how the photo lies on
+    /// this frame, when both are as small as `small`. Past the frame's edge its edge goes on.
+    private static func square(_ image: CIImage, as globe: StoryArt.Cut, held: StoryHold, small: SIMD2<Double>) throws -> CGImage {
+        let size = image.extent.size, scale = CGFloat(side) / (globe.crop.width * size.width)
+        // From a place in the square to the place in the frame, both from the bottom left.
+        func place(_ x: Double, _ y: Double) -> CGPoint {
+            let share = SIMD2(globe.crop.minX + x * globe.crop.width, globe.crop.minY + (1 - y) * globe.crop.height)
+            let at = (held((share - 0.5) * small) / small + 0.5) * SIMD2(size.width, size.height)
+            return CGPoint(x: at.x, y: size.height - at.y)
+        }
+        let o = place(0, 0), x = place(1, 0), y = place(0, 1)
+        // At the frame's own size first, so it can be made smaller well.
+        let full = CGFloat(side) / min(scale, 1)
+        let there = CGAffineTransform(a: (x.x - o.x) / full, b: (x.y - o.y) / full, c: (y.x - o.x) / full, d: (y.y - o.y) / full, tx: o.x, ty: o.y)
+        var square = image.clampedToExtent().transformed(by: there.inverted())
+        if scale < 1 { square = square.applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: scale]) }
         guard let made = context.createCGImage(square, from: CGRect(x: 0, y: 0, width: side, height: side), format: .BGRA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)) else { throw Failure.writing }
-        return (made, max(abs(moved.x), abs(moved.y)))
+        return made
     }
 
     static let color = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
@@ -167,16 +234,6 @@ enum StoryClip {
         guard off[middle] <= most else { return nil }
         let first = (0..<middle).last { off[$0] > most }.map { $0 + 1 } ?? 0, last = (middle..<off.count).first { off[$0] > most } ?? off.count
         return first..<last
-    }
-
-    /// How far a frame has to be moved to lie on the photo, in shares of its size, up and to the right.
-    private static func shift(of frame: CIImage, from still: CGImage) -> CGPoint {
-        let w = CGFloat(still.width), h = CGFloat(still.height)
-        let small = frame.transformed(by: CGAffineTransform(scaleX: w / frame.extent.width, y: h / frame.extent.height))
-        guard let image = context.createCGImage(small, from: CGRect(x: 0, y: 0, width: w, height: h)) else { return .zero }
-        let request = VNTranslationalImageRegistrationRequest(targetedCGImage: image)
-        guard (try? VNImageRequestHandler(cgImage: still).perform([request])) != nil, let found = request.results?.first else { return .zero }
-        return CGPoint(x: -found.alignmentTransform.tx / w, y: -found.alignmentTransform.ty / h)
     }
 
     /// Where the people are in every frame, without jumps from one to the next.

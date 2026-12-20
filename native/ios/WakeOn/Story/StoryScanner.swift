@@ -127,6 +127,12 @@ final class StoryScanner: ObservableObject {
         seen.filter { month.contains($0) }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
     }
 
+    /// The same for several months, in one go.
+    func all(in months: [StoryPicker.Month]) -> [StoryMonthPhotos] {
+        let sorted = seen.sorted { ($0.date, $0.id) < ($1.date, $1.id) }
+        return months.map { month in StoryMonthPhotos(start: month.start, photos: sorted.filter { month.contains($0) }) }
+    }
+
     private var seen: [StoryPhoto] { photos.values.filter { visible?.contains($0.id) ?? true } }
 
     func undoChanges() {

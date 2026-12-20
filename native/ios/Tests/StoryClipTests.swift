@@ -90,7 +90,7 @@ final class StoryClipTests: XCTestCase {
         small.draw(photo, in: CGRect(x: 0, y: 0, width: 320, height: 240))
         let crop = CGRect(x: 0.25, y: 0.2, width: 0.5, height: 480 / 720.0), cut = StoryArt.Cut(crop: crop, people: true, still: try XCTUnwrap(small.makeImage()))
         let count = try await StoryClip.make(video, as: cut, to: url, find: Self.red)
-        XCTAssertEqual(count, 80 - StoryClip.overlap, accuracy: 2)
+        XCTAssertEqual(count, StoryClip.thereAndBack(80, from: 40).count, accuracy: 4)
         let all = try frames(url), wide = StoryClip.side * 3
         XCTAssertEqual(all.count, count); XCTAssertEqual(all[0].count, wide * StoryClip.side * 4)
         // The photo's own crop, where nobody is.
@@ -142,6 +142,56 @@ final class StoryClipTests: XCTestCase {
         }
         XCTAssertGreaterThan(seen[1] - seen[0], 40, "it moves")
         XCTAssertEqual(seen[2], seen[0], accuracy: 4, "and comes round again")
+    }
+
+    /// A photo that fills its globe from top to bottom leaves nothing to spare at the edges, and a
+    /// hand moves by less than a pixel at a time: it used to hop by whole ones, and to drift.
+    @MainActor func testItIsHeldStillToAPartOfAPixel() async throws {
+        let video = try await film(70), url = FileManager.default.temporaryDirectory.appendingPathComponent("clip-test-\(UUID().uuidString).mov")
+        defer { for u in [video, url] { try? FileManager.default.removeItem(at: u) } }
+        let small = try XCTUnwrap(StoryArt.canvas(320, 240))
+        small.draw(picture(nil, of: 70), in: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let cut = StoryArt.Cut(crop: CGRect(x: 0.125, y: 0, width: 0.75, height: 1), people: false, still: try XCTUnwrap(small.makeImage()))
+        try await StoryClip.make(video, as: cut, to: url)
+        let all = try frames(url), side = StoryClip.side
+        func gray(_ f: [UInt8]) throws -> StoryHolder.Gray {
+            // Without the edge, which isn't in every frame.
+            let n = side - 80, bytes = (0..<n * n).map { f[(($0 / n + 40) * side + $0 % n + 40) * 4 + 1] }
+            let image = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(), provider: CGDataProvider(data: Data(bytes) as CFData)!, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+            return try XCTUnwrap(StoryHolder.Gray(XCTUnwrap(image)))
+        }
+        let holder = StoryHolder(try gray(all[0])), moves = try stride(from: 0, to: all.count, by: 3).map { try XCTUnwrap(holder.find(in: gray(all[$0]))) }
+        let most = moves.map { max(abs($0.move.x), abs($0.move.y)) }.max() ?? 99
+        print("clip held, of 640", most, moves.map { String(format: "%.2f,%.2f", $0.move.x, $0.move.y) })
+        XCTAssertLessThan(most, 0.6)
+    }
+
+    /// A turn, a zoom and a move that are known.
+    func testAHoldIsFoundToAPartOfAPixel() throws {
+        let hold = StoryHold(turn: SIMD2(1.012, 0.008), move: SIMD2(5.37, -3.61)), photo = picture(nil, of: 80)
+        func gray(_ hold: StoryHold, light: CGFloat) throws -> StoryHolder.Gray {
+            let c = try XCTUnwrap(CGContext(data: nil, width: 480, height: 360, bitsPerComponent: 8, bytesPerRow: 480, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+            c.interpolationQuality = .high
+            c.translateBy(x: 240 + hold.move.x, y: 180 - hold.move.y)
+            c.concatenate(CGAffineTransform(a: hold.turn.x, b: -hold.turn.y, c: hold.turn.y, d: hold.turn.x, tx: 0, ty: 0))
+            c.draw(photo, in: CGRect(x: -240, y: -180, width: 480, height: 360))
+            c.resetClip(); c.setFillColor(gray: 1, alpha: light); c.fill(CGRect(x: -900, y: -900, width: 1800, height: 1800))
+            return try XCTUnwrap(StoryHolder.Gray(XCTUnwrap(c.makeImage())))
+        }
+        let found = try XCTUnwrap(StoryHolder(gray(StoryHold(), light: 0)).find(in: gray(hold, light: 0.1)), "in another light too")
+        XCTAssertEqual(found.move.x, hold.move.x, accuracy: 0.1); XCTAssertEqual(found.move.y, hold.move.y, accuracy: 0.1)
+        XCTAssertEqual(found.turn.x, hold.turn.x, accuracy: 0.001); XCTAssertEqual(found.turn.y, hold.turn.y, accuracy: 0.001)
+    }
+
+    /// People go there and back without a jump, and slow down before they turn.
+    func testPeopleGoThereAndBack() {
+        let shots = StoryClip.thereAndBack(44, from: 20), at = shots.map { Double($0.frame) + Double($0.share) }
+        XCTAssertEqual(at[0], 20, accuracy: 0.001, "it begins at the photo's moment")
+        XCTAssertEqual(at.min()!, 0, accuracy: 0.001); XCTAssertEqual(at.max()!, 43, accuracy: 0.001)
+        let steps = at.indices.map { at[($0 + 1) % at.count] - at[$0] }
+        XCTAssertLessThan(steps.map(abs).max()!, 1.001)
+        XCTAssertLessThan(steps.indices.map { abs(steps[($0 + 1) % steps.count] - steps[$0]) }.max()!, 0.12, "no sudden turn")
+        XCTAssertTrue(shots.allSatisfy { $0.next < 44 && $0.share < 1 })
     }
 
     /// Only the part where the phone was held still enough, round the photo.

@@ -57,6 +57,9 @@ struct StoryStorm {
 @MainActor
 final class StormAir {
     static let count = 52_000, across = 128, rounds = 28
+    /// The flakes' own lens, not as wide open as the book's: the near ones' discs are most of what
+    /// the storm costs to draw.
+    static let aperture = 0.035
     private let device: MTLDevice
     private let kernels: [String: MTLComputePipelineState]
     private let fogPipeline, flakePipeline: MTLRenderPipelineState
@@ -159,7 +162,7 @@ final class StormAir {
         encoder.setFragmentTexture(fog[0], index: 0)
         encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         guard !still else { return }
-        var lens = SIMD2(Float(StoryLens.aperture), Float(StoryLens.sharp))
+        var lens = SIMD2(Float(Self.aperture), Float(StoryLens.sharp))
         encoder.setRenderPipelineState(flakePipeline)
         encoder.setVertexBuffer(flakes, offset: 0, index: 1)
         encoder.setVertexBytes(&lens, length: 8, index: 2)

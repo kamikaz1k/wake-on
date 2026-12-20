@@ -90,11 +90,13 @@ struct StoryView: View {
             }
         }
         .sheet(item: $selected) { StoryMonthSheet($0) }
-        .sheet(isPresented: $covering) { StoryCoverView(words: $words, months: scanner.months) }
         .onChange(of: words) { words.save() }
         // The open book changes them too.
         .onChange(of: reading) { words = .load() }
+        .onChange(of: covering) { words = .load() }
         .fullScreenCover(isPresented: $reading) { StoryBookView(months: scanner.months) }
+        // Chosen where it can be seen: in the globe.
+        .fullScreenCover(isPresented: $covering) { StoryBookView(months: scanner.months, onlyCover: true) }
         #if DEBUG
         .onChange(of: scanner.state) { _, state in
             if state == .ready, ProcessInfo.processInfo.arguments.contains("-story-page") { reading = true }
@@ -224,32 +226,17 @@ private struct StoryMonthSheet: View {
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 4), spacing: 2) {
                     ForEach(photos) { photo in
-                        let picked = picks.contains { $0.id == photo.id }
-                        Button {
+                        StoryTile(photo: photo, on: picks.contains { $0.id == photo.id }) {
                             current = photo.id
                             grid = false
-                        } label: {
-                            Color.clear.aspectRatio(1, contentMode: .fit)
-                                .overlay { StoryImage(id: photo.id, side: 300, frees: true).scaledToFill() }
-                                .clipped()
-                                .overlay(alignment: .topLeading) { StoryLiveBadge(id: photo.id) }
-                                .overlay(alignment: .bottomTrailing) {
-                                    if picked {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .symbolRenderingMode(.palette)
-                                            .foregroundStyle(.white, .tint)
-                                            .padding(5)
-                                    }
-                                }
-                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Photo from \(photo.date.formatted(date: .long, time: .shortened))" + (picked ? ", in the book" : ""))
+                        .equatable()
                         .accessibilityIdentifier("story-gallery-photo")
                         .id(photo.id)
                     }
                 }
             }
+            .task { await StoryLibrary.shared.warm(photos.map(\.id)) }
             .onAppear { scroll.scrollTo(current, anchor: .center) }
         }
         .navigationTitle(name)
@@ -273,16 +260,35 @@ private struct StoryMonthSheet: View {
     }
 }
 
+/// The library's entries for photos, looked up once and never on the main thread: that takes long
+/// enough to make a grid stutter.
+actor StoryLibrary {
+    static let shared = StoryLibrary()
+    private var assets: [String: PHAsset] = [:]
+
+    func warm(_ ids: [String]) {
+        let new = ids.filter { assets[$0] == nil }
+        guard !new.isEmpty else { return }
+        PHAsset.fetchAssets(withLocalIdentifiers: new, options: nil).enumerateObjects { asset, _, _ in self.assets[asset.localIdentifier] = asset }
+    }
+
+    func asset(_ id: String) -> PHAsset? {
+        warm([id])
+        return assets[id]
+    }
+}
+
 /// Marks a Live Photo: it can move in a globe.
 struct StoryLiveBadge: View {
     let id: String
     @State private var live = false
 
     var body: some View {
-        Image(systemName: "livephoto").font(.caption).foregroundStyle(.white).shadow(radius: 2).padding(5)
-            .opacity(live ? 1 : 0)
-            .accessibilityHidden(true)
-            .task(id: id) { live = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject?.mediaSubtypes.contains(.photoLive) ?? false }
+        ZStack {
+            if live { Image(systemName: "livephoto").font(.caption).foregroundStyle(.white).shadow(radius: 2).padding(5) }
+        }
+        .accessibilityHidden(true)
+        .task(id: id) { live = await StoryLibrary.shared.asset(id)?.mediaSubtypes.contains(.photoLive) ?? false }
     }
 }
 
@@ -295,28 +301,41 @@ struct StoryImage: View {
     var frees = false
     @State private var image: UIImage?
 
+    /// The small ones seen last, to be there at once when they scroll back.
+    private static let recent = { let c = NSCache<NSString, UIImage>(); c.countLimit = 240; return c }()
+
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable() } else { Rectangle().fill(.quaternary) }
         }
         .onDisappear { if frees { image = nil } }
         .task(id: id) {
-            for await next in Self.images(id: id, side: side, network: network) { image = next }
+            let key = "\(id) \(side)" as NSString
+            if let known = Self.recent.object(forKey: key) { image = known; return }
+            guard let asset = await StoryLibrary.shared.asset(id) else { return }
+            var last: UIImage?
+            for await next in Self.images(asset, side: side, network: network) { image = next; last = next }
+            if side <= 300, !Task.isCancelled, let last { Self.recent.setObject(last, forKey: key) }
         }
     }
 
-    /// A quick small copy first, then the sharp one.
-    private static func images(id: String, side: CGFloat, network: Bool) -> AsyncStream<UIImage> {
+    /// A quick small copy first, then the sharp one, both ready to be drawn.
+    private static func images(_ asset: PHAsset, side: CGFloat, network: Bool) -> AsyncStream<UIImage> {
         AsyncStream { stream in
-            guard let asset = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject else { return stream.finish() }
             let options = PHImageRequestOptions()
             options.deliveryMode = .opportunistic
+            options.resizeMode = .fast
             options.isNetworkAccessAllowed = network
             let request = PHImageManager.default().requestImage(
                 for: asset, targetSize: CGSize(width: side, height: side), contentMode: .aspectFit, options: options
             ) { image, info in
-                if let image { stream.yield(image) }
-                if info?[PHImageResultIsDegradedKey] as? Bool != true { stream.finish() }
+                let last = info?[PHImageResultIsDegradedKey] as? Bool != true
+                guard let image else { if last { stream.finish() }; return }
+                // Otherwise it's unpacked as it's first drawn, on the main thread.
+                image.prepareForDisplay { ready in
+                    stream.yield(ready ?? image)
+                    if last { stream.finish() }
+                }
             }
             stream.onTermination = { _ in PHImageManager.default().cancelImageRequest(request) }
         }

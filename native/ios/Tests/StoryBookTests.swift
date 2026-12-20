@@ -137,6 +137,16 @@ final class StoryBookTests: XCTestCase {
         print("storm lying", lying.count, "blown away", shot.flakes.filter { $0.p.w < 0 }.count)
     }
 
+    /// Trying photos on doesn't add up: each begins from the book as it was saved.
+    func testTryingAPhotoOnTheCoverLeavesTheBookAlone() {
+        let saved = StoryWords(), months = months()
+        func book(_ words: StoryWords) -> StoryBook { StoryBook(months: months, words: words) }
+        func tried(_ id: String) -> StoryWords { var words = saved; words.putOnCover(id, book: book(saved)); return words }
+        _ = tried("one")
+        XCTAssertEqual(book(tried("two")).cover, ["two"] + book(saved).cover.dropFirst())
+        XCTAssertNil(saved.coverPick)
+    }
+
     /// Any photo of the year can be in the cover's globe, and stays there whatever else changes.
     @MainActor func testTheCoverPhotoCanBePicked() throws {
         var words = StoryWords(), months = months()

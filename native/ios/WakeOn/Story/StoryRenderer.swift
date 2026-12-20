@@ -76,6 +76,8 @@ final class StoryRenderer {
     private lazy var empty = kit.flatMap { GlobeInside(photo: nil, people: nil, trees: $0.trees, device: device) }
     /// How much of the screen's detail the live globe is drawn in, as the phone can keep up.
     private var pace = GlobePace(), lastFrame = 0.0
+    /// It's drawn less often on purpose, which isn't the phone falling behind.
+    var calm = false
 
     // MARK: Live Photos
 
@@ -163,7 +165,8 @@ final class StoryRenderer {
         let (photo, words) = stage.contents(moment.index), standing = photo.flatMap { insides[$0] }
         let seen = standing.map { film != nil ? 1 : StoryStage.ease((now - $0.since) / Self.fade) } ?? 0
         if engravings[words] == nil, let image = globe.design.engraving(words) { engravings[words] = GlobeInside.texture(device, image) }
-        let scale = film == nil ? pace.detail : 1
+        // Behind the storm nobody can tell, and the storm needs the GPU as well.
+        let scale = film != nil ? 1 : air == nil ? pace.detail : min(pace.detail, 0.5)
         let inside = standing.flatMap { standing in photo.map { living($0, standing.inside, moves: stage.book.moves, dt: dt, film: film != nil, into: commands) } }
         guard let texture = globe.draw(inside ?? empty, seen: seen, words: engravings[words], turn: moment.turn, dt: dt,
                                        width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, along: moment.along, into: commands) else { return }
@@ -174,7 +177,7 @@ final class StoryRenderer {
                 Task { @MainActor in self?.pace.spent(spent) }
             }
             let before = pace.detail
-            if pace.frame(after: now - lastFrame) {
+            if air == nil, !calm, pace.frame(after: now - lastFrame) {
                 VoiceSessionController.appLog(String(format: "story_globe gpu_ms=%.1f late=%.2f detail=%.2f->%.2f", pace.lastSpent * 1000, pace.lastLate, before, pace.detail))
             }
             lastFrame = now
@@ -232,6 +235,7 @@ final class StoryRenderer {
         words(book)
         await dress(book)
         let first = Self.needs(book, page)
+        forget(book)
         for id in first.globe where !Task.isCancelled { await stand(id, in: book) }
         for id in first.small where !Task.isCancelled { await hang(id) }
         let globes = book.pages.map(\.main) + book.cover.prefix(1).filter { id in !book.pages.contains { $0.main == id } }
@@ -248,6 +252,12 @@ final class StoryRenderer {
             done += 1
             progress(done / total)
         }
+    }
+
+    /// Lets go of photos that were only tried on, but for the last few: one may still be in view.
+    private func forget(_ book: StoryBook) {
+        let kept = Set(book.pages.map(\.main) + book.cover.prefix(1)), others = insides.filter { !kept.contains($0.key) }.sorted { $0.value.since > $1.value.since }
+        for (id, _) in others.dropFirst(4) { insides[id] = nil; clips[id] = nil; asked.remove("inside-\(id)") }
     }
 
     /// Gets a photo ready to stand in the globe.
@@ -278,6 +288,8 @@ final class StoryRenderer {
         if let image = await StoryArt.small(id) { set("small-\(id)", image) } else { asked.remove("small-\(id)"); missing.insert(id) }
     }
 
+    /// What each frame of the storm took the GPU, in seconds.
+    private(set) var stormCost: [Double] = []
     /// The blizzard, while there is one.
     private(set) var air: StormAir?
     private var written: [String: String] = [:]
@@ -308,6 +320,12 @@ final class StoryRenderer {
         }
         if storm == nil { air = nil } else if air == nil { air = StormAir(device: device) }
         if let storm { air?.step(storm.storm, dt: storm.dt, height: height, globe: storm.globe, style: storm.style, into: buffer) }
+        if storm != nil {
+            buffer.addCompletedHandler { [weak self] buffer in
+                let spent = buffer.gpuEndTime - buffer.gpuStartTime
+                Task { @MainActor in self?.stormCost.append(spent) }
+            }
+        }
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         defer {
             if let storm { air?.draw(storm.storm, globe: storm.globe, style: storm.style, still: storm.still, pixels: pass.colorAttachments[0].texture?.width ?? 1, into: encoder) }
