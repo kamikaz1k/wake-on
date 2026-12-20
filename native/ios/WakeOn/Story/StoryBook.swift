@@ -36,6 +36,8 @@ struct StoryBook: Equatable {
     /// The cover's photos: the one in its globe, then up to four that hang from the garland.
     var cover: [String]
     var style: GlobeStyle
+    /// Live Photos move.
+    var moves: Bool
     /// What each photo hangs in, and what it would if the user hadn't chosen.
     private(set) var designs: [String: OrnamentDesign] = [:], mixed: [String: OrnamentDesign] = [:]
     /// Cover, months, ending.
@@ -46,6 +48,7 @@ struct StoryBook: Equatable {
         dedication = words.dedication
         letter = words.letter
         style = words.style
+        moves = words.moves
         year = Calendar.current.component(.year, from: months.last?.start ?? Date())
         var mixed: [String: OrnamentDesign] = [:]
         pages = months.compactMap { month in
@@ -65,8 +68,14 @@ struct StoryBook: Equatable {
                              line: words.lines[key] ?? StoryWords.lines[number - 1])
         }
         let some = pages.enumerated().filter { [every = max(pages.count / 4, 1)] in $0.offset % every == 0 }.map(\.element.main)
-        let known = Set(pages.flatMap(\.photos))
-        cover = !words.cover.isEmpty && known.isSuperset(of: words.cover) ? words.cover : (pages.last.map { [$0.main] } ?? []) + some.prefix(4)
+        // The photo picked for the cover may be one that's nowhere else in the book.
+        let known = Set(pages.flatMap(\.photos)).union(words.coverPick.map { [$0] } ?? [])
+        if !words.cover.isEmpty, known.isSuperset(of: words.cover) { cover = words.cover }
+        else if let first = words.cover.first.flatMap({ known.contains($0) ? $0 : nil }) ?? words.coverPick ?? pages.last?.main {
+            // One of them has left the book since: the globe keeps its photo.
+            cover = [first] + (some + pages.map(\.main)).reduce(into: [String]()) { if $1 != first, !$0.contains($1) { $0.append($1) } }.prefix(4)
+        } else { cover = [] }
+        if let pick = words.coverPick, mixed[pick] == nil { mixed[pick] = .medallion }
         self.mixed = mixed
         designs = mixed.reduce(into: [:]) { $0[$1.key] = words.ornaments[$1.key] ?? words.allOrnaments ?? $1.value }
     }
@@ -93,6 +102,10 @@ struct StoryWords: Codable, Equatable {
     var orders: [String: [String]] = [:]
     /// The cover's photos after swapping one into its globe; empty until then.
     var cover: [String] = []
+    /// The photo the user picked for the cover's globe, from anywhere in the year.
+    var coverPick: String?
+    /// Live Photos move in the globe.
+    var moves = true
     var style = GlobeStyle.ormolu
     /// What some photos hang in, by photo, and what the rest do; nil is a mix.
     var ornaments: [String: OrnamentDesign] = [:]
@@ -129,6 +142,19 @@ struct StoryWords: Codable, Equatable {
         cover.swapAt(0, ornament + 1)
     }
 
+    /// Puts any photo in the cover's globe; nil goes back to the last month's. If it was hanging
+    /// there, the one it takes the place of hangs there instead.
+    mutating func putOnCover(_ photo: String?, book: StoryBook) {
+        coverPick = photo
+        guard let photo else { cover = []; return }
+        // What the last pick left hanging from outside the book goes with it.
+        let inBook = Set(book.pages.flatMap(\.photos))
+        var photos = book.cover
+        if let i = photos.firstIndex(of: photo) { photos.swapAt(0, i) } else if photos.isEmpty { photos = [photo] } else { photos[0] = photo }
+        cover = [photo] + photos.dropFirst().filter(inBook.contains)
+        cover += book.pages.map(\.main).filter { !cover.contains($0) }.prefix(max(book.cover.count - cover.count, 0))
+    }
+
     /// Hangs these photos in a design; nil is a mix.
     mutating func hang(_ photos: [String], in design: OrnamentDesign?, book: StoryBook) {
         for photo in photos { ornaments[photo] = design ?? book.mixed[photo] }
@@ -157,6 +183,8 @@ struct StoryWords: Codable, Equatable {
         mains = try c.decodeIfPresent([String: String].self, forKey: .mains) ?? mains
         orders = try c.decodeIfPresent([String: [String]].self, forKey: .orders) ?? orders
         cover = try c.decodeIfPresent([String].self, forKey: .cover) ?? cover
+        coverPick = try c.decodeIfPresent(String.self, forKey: .coverPick)
+        moves = try c.decodeIfPresent(Bool.self, forKey: .moves) ?? moves
         ornaments = (try? c.decodeIfPresent([String: OrnamentDesign].self, forKey: .ornaments)) ?? ornaments
         allOrnaments = try? c.decodeIfPresent(OrnamentDesign.self, forKey: .allOrnaments)
         style = (try? c.decodeIfPresent(GlobeStyle.self, forKey: .style)) ?? style

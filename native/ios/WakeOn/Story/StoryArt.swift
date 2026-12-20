@@ -12,7 +12,10 @@ enum StoryArt {
     static let ink = UIColor(red: 0.13, green: 0.19, blue: 0.36, alpha: 1)
 
     /// `behind`: the photo without its people, for a card that stands well behind them.
-    struct Globe { var photo: CGImage; var people: CGImage?; var behind: CGImage? }
+    struct Globe { var photo: CGImage; var people: CGImage?; var behind: CGImage?; var cut: Cut }
+    /// Which part of a photo that is (in shares of it, from its top left), whether there are people
+    /// in front, and the whole photo, small: what its Live Photo needs to fit it.
+    struct Cut { var crop: CGRect, people: Bool, still: CGImage }
 
     // MARK: Photos
 
@@ -32,11 +35,17 @@ enum StoryArt {
                 (crop, found) = (more, cutout(again))
                 if let found, !cutOff(found) { photo = again }
             }
-            guard let people = found else { return Globe(photo: photo, people: nil) }
+            let tiny = min(320 / max(size.width, size.height), 1)
+            guard let still = resized(image, crop: CGRect(origin: .zero, size: size), width: Int(size.width * tiny), height: Int(size.height * tiny)) else { return nil }
+            func cut(_ crop: CGRect, people: Bool) -> Cut {
+                let crop = crop.integral
+                return Cut(crop: CGRect(x: crop.minX / size.width, y: crop.minY / size.height, width: crop.width / size.width, height: crop.height / size.height), people: people, still: still)
+            }
+            guard let people = found else { return Globe(photo: photo, people: nil, cut: cut(close, people: false)) }
             // Softer behind them, so the cut-out stands in front.
             let soft = CIImage(cgImage: photo).clampedToExtent().applyingGaussianBlur(sigma: 5)
                 .cropped(to: CGRect(x: 0, y: 0, width: photo.width, height: photo.height))
-            return Globe(photo: context.createCGImage(soft, from: soft.extent) ?? photo, people: people, behind: behind ? without(people, photo: photo) : nil)
+            return Globe(photo: context.createCGImage(soft, from: soft.extent) ?? photo, people: people, behind: behind ? without(people, photo: photo) : nil, cut: cut(crop, people: true))
         }.value
     }
 
@@ -107,10 +116,11 @@ enum StoryArt {
         return [(0..<n).filter { solid($0, 1) }.count, sides.filter { solid(1, $0) }.count, sides.filter { solid(n - 2, $0) }.count].contains { $0 > 4 }
     }
 
-    private static func resized(_ image: CGImage, crop: CGRect, side: Int) -> CGImage? {
-        guard let cropped = image.cropping(to: crop.integral), let canvas = canvas(side, side) else { return nil }
+    private static func resized(_ image: CGImage, crop: CGRect, side: Int) -> CGImage? { resized(image, crop: crop, width: side, height: side) }
+    private static func resized(_ image: CGImage, crop: CGRect, width: Int, height: Int) -> CGImage? {
+        guard let cropped = image.cropping(to: crop.integral), let canvas = canvas(width, height) else { return nil }
         canvas.interpolationQuality = .high
-        canvas.draw(cropped, in: CGRect(x: 0, y: 0, width: side, height: side))
+        canvas.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
         return canvas.makeImage()
     }
 
@@ -132,14 +142,14 @@ enum StoryArt {
     /// outline has steps: blurring it and cutting again a little further in rounds them off, and
     /// loses the sliver of background round people's hair.
     static func trimmed(_ photo: CGImage, to mask: CIImage) -> CGImage? {
-        let source = CIImage(cgImage: photo), extent = source.extent
+        let source = CIImage(cgImage: photo), extent = source.extent, fine = Double(photo.width) / 1024
         func cut(_ image: CIImage, blur: Double, at level: Double, sharpness: Double) -> CIImage {
             let gain = CIVector(x: sharpness, y: 0, z: 0, w: 0), bias = 0.5 - level * sharpness
             return image.clampedToExtent().applyingGaussianBlur(sigma: blur).cropped(to: extent).applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": gain, "inputGVector": gain, "inputBVector": gain, "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 0),
             ]).applyingFilter("CIColorClamp")
         }
-        let inner = cut(mask, blur: 3.5, at: 0.58, sharpness: 3.5), outer = cut(mask, blur: 3.5, at: 0.27, sharpness: 3.5)
+        let inner = cut(mask, blur: 3.5 * fine, at: 0.58, sharpness: max(3.5 * fine, 1.9)), outer = cut(mask, blur: 3.5 * fine, at: 0.27, sharpness: max(3.5 * fine, 1.9))
         let clear = CIImage(color: .clear).cropped(to: extent)
         let paper = CIImage(color: CIColor(red: 0.99, green: 0.98, blue: 0.95)).cropped(to: extent)
         let edge = paper.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: clear, kCIInputMaskImageKey: outer])
@@ -150,19 +160,19 @@ enum StoryArt {
     /// The photo with its people painted out by the colours round them, softly: they stand in front
     /// of the card, and shouldn't be seen on it too.
     static func without(_ people: CGImage, photo: CGImage) -> CGImage? {
-        let source = CIImage(cgImage: photo), extent = source.extent, clear = CIImage(color: .clear).cropped(to: extent)
+        let source = CIImage(cgImage: photo), extent = source.extent, clear = CIImage(color: .clear).cropped(to: extent), fine = Double(photo.width) / 1024
         let alpha = CIImage(cgImage: people).applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 1), "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 1), "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 1),
             "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0), "inputBiasVector": CIVector(x: 0, y: 0, z: 0, w: 1)])
-        let mask = alpha.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 12]).cropped(to: extent)
+        let mask = alpha.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 12 * fine]).cropped(to: extent)
         let rest = clear.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: source, kCIInputMaskImageKey: mask])
-        func spread(_ sigma: Double) -> CIImage { rest.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: extent) }
+        func spread(_ sigma: Double) -> CIImage { rest.clampedToExtent().applyingGaussianBlur(sigma: sigma * fine).cropped(to: extent) }
         // Near colours where there are some, further ones in the middle of someone large.
         let near = spread(36), far = spread(170).unpremultiplyingAlpha().settingAlphaOne(in: extent)
         let fill = near.unpremultiplyingAlpha().settingAlphaOne(in: extent).applyingFilter("CIBlendWithAlphaMask", parameters: [
             kCIInputBackgroundImageKey: far, kCIInputMaskImageKey: near.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 4)])])
-        let soft = source.clampedToExtent().applyingGaussianBlur(sigma: 4).cropped(to: extent)
-        let image = fill.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: soft, kCIInputMaskImageKey: mask.applyingGaussianBlur(sigma: 8).cropped(to: extent)])
+        let soft = source.clampedToExtent().applyingGaussianBlur(sigma: 4 * fine).cropped(to: extent)
+        let image = fill.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: soft, kCIInputMaskImageKey: mask.applyingGaussianBlur(sigma: 8 * fine).cropped(to: extent)])
         return context.createCGImage(image, from: extent)
     }
 

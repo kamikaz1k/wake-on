@@ -56,12 +56,31 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    do the same (`StoryWords.swapCover`).
    **Distances (built):** all ornaments are one size and all snowflakes another; `StoryLens` works
    out from how far each hangs how large it looks, how blurred it is and how fast it passes.
-   **Opening (built):** the book opens in a blizzard (`StoryStorm`), there from the first frame and
-   needing no pictures. The page in view loads first (`StoryRenderer.needs`, `ready`), a warm light
-   comes up behind the snow as it does, and then a turn of wind opens the storm from the globe
-   outwards, shakes the globe, and the last flakes fall. At least 1.3 s, at most 9 s (a photo that
-   won't come from iCloud fades in later). Reduce Motion gets a short fade. `story_open` and
-   `story_clear` in the app log say how long it took and the slowest frame.
+   **Opening (built):** the book opens in a blizzard, there from the first frame and needing no
+   pictures. It's simulated (`StormAir`, `StoryStorm.metal`): the air is a fluid on a 128-wide grid,
+   driven by a gusting wind, kept from swelling by a pressure solve, and it goes round the globe and
+   sheds eddies behind it. It carries a fog of fine snow and 52,000 flakes hung in depth, each with
+   its own weight and drag, turbulence finer than the grid, and a plate's side-to-side slide. They
+   bounce off the glass and are seen through `StoryLens` with a 1/70 s shutter. The page in view
+   loads first (`StoryRenderer.needs`, `ready`), a warm light comes up behind the snow as it does,
+   then the wind drops and a burst of clear air from the globe opens the storm and shakes the globe;
+   what's left falls, lies on the table and melts. `StoryStorm` keeps the time: at least 1.3 s, at
+   most 9 s (a photo that won't come from iCloud fades in later). Reduce Motion gets a short fade
+   of the fog alone. `story_open` and `story_clear` in the app log say how long it took and the
+   slowest frame.
+   **Cover photo (built):** any photo of the year can be in the cover's globe (`StoryCoverView`),
+   from the list of months or, over the open book, Change the Look › Cover Photo…, where the globe
+   shows each one as it's tapped: snow whirls up over the old photo and settles on the new one
+   (`StoryPlayer.Change`). Kept in `StoryWords.coverPick`; Reset goes back to the last month's.
+   **Live Photos (built):** one that's in an ornate globe moves (`StoryClip`). The photo shows
+   first; then its video is fetched, held steady against the photo, trimmed to the part where the
+   phone was still, its people cut out of every frame, and its end dissolved into its beginning.
+   That's kept as a small video in Caches (three squares side by side: what's behind the people, the
+   people, their outline), so it's worked out once. `StoryClipPlayer` decodes it a few frames ahead
+   into the card's and the cut-out's textures, and moves the outline snow lies on. The film plays
+   them too. The page in view comes first, then its neighbours. Off in Change the Look › Live Photos
+   Move, and with Reduce Motion. Winter Hills keeps stills. A photo cropped after it was taken, a
+   phone that moved too much, or people lost in many frames: it stays still (`story_clip failed`).
    **Which design (built):** a new book mixes all five on every page. Hold an ornament, or use
    Change the Look › Ornaments…, to change that one, its month or the whole book
    (`StoryOrnamentsView`). Mixed is offered for a month or the book. The choice is kept by

@@ -59,7 +59,7 @@ final class StoryRenderer {
         if book.pages.indices.contains(page - 1) { return ([book.pages[page - 1].main], Array(book.pages[page - 1].photos.dropFirst())) }
         let months = book.pages.map(\.main)
         if page > 0 { return ([], months) }
-        return book.style == .classic ? (Array(months.suffix(1)), months) : (Array(book.cover.prefix(1)), Array(book.cover.dropFirst()))
+        return book.style == .classic ? (Array(book.cover.prefix(1)), months) : (Array(book.cover.prefix(1)), Array(book.cover.dropFirst()))
     }
 
     /// Whether a photo can be shown in the globe yet.
@@ -71,11 +71,85 @@ final class StoryRenderer {
     private var scene: GlobeScene?
     /// When the globe in use was ready, to fade it in.
     private var sceneSince = 0.0
-    private var insides: [String: (inside: GlobeInside, since: Double)] = [:]
+    private var insides: [String: (inside: GlobeInside, since: Double, cut: StoryArt.Cut)] = [:]
     private var engravings: [String: MTLTexture] = [:]
     private lazy var empty = kit.flatMap { GlobeInside(photo: nil, people: nil, trees: $0.trees, device: device) }
     /// How much of the screen's detail the live globe is drawn in, as the phone can keep up.
     private var pace = GlobePace(), lastFrame = 0.0
+
+    // MARK: Live Photos
+
+    /// The ones that can play, by photo; on screen, and for the film.
+    private var clips: [String: StoryClipPlayer] = [:], filmClips: [String: StoryClipPlayer] = [:]
+    private var files: [String: URL] = [:]
+    /// Photos with nothing to play.
+    private var motionless: Set<String> = []
+    private var readying: Task<Void, Never>?
+
+    /// Plays the Live Photo in the globe of this page, once it's ready, and then gets its
+    /// neighbours ready. Nil stops them.
+    func play(_ book: StoryBook, page: Int?) {
+        let pages = book.moves && book.style != .classic ? page.map { [$0, $0 + 1, $0 - 1] } ?? [] : []
+        let photos = pages.compactMap { Self.globePhoto(book, $0) }
+        clips = clips.filter { !$0.value.resting || photos.prefix(1).contains($0.key) }
+        for (photo, clip) in clips { clip.plays = photos.first == photo || (!photos.isEmpty && clip.plays) }
+        // What's two pages away isn't in sight.
+        if !photos.isEmpty { clips = clips.filter { photos.contains($0.key) } }
+        readying?.cancel()
+        readying = Task {
+            for (i, photo) in photos.enumerated() where clips[photo] == nil {
+                guard let url = await clip(photo), !Task.isCancelled else { if Task.isCancelled { return }; continue }
+                if i == 0, let kit, let inside = insides[photo]?.inside { clips[photo] = StoryClipPlayer(url, in: inside, trees: kit.trees, device: device) }
+            }
+        }
+    }
+
+    private static func globePhoto(_ book: StoryBook, _ page: Int) -> String? { page == 0 ? book.cover.first : book.pages.indices.contains(page - 1) ? book.pages[page - 1].main : nil }
+
+    /// A photo's clip, made if need be; nil when it isn't a Live Photo, or can't be used.
+    private func clip(_ photo: String) async -> URL? {
+        // It's fitted to the photo, which may still be on its way.
+        for _ in 0..<60 where insides[photo] == nil && !missing.contains(photo) {
+            try? await Task.sleep(for: .milliseconds(250))
+            if Task.isCancelled { return nil }
+        }
+        guard let cut = insides[photo]?.cut else { return nil }
+        if let url = files[photo], FileManager.default.fileExists(atPath: url.path) { return url }
+        guard !motionless.contains(photo) else { return nil }
+        let work = Task.detached(priority: .userInitiated) { try await StoryClip.file(photo, as: cut) }
+        do {
+            let url = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
+            files[photo] = url
+            return url
+        } catch is CancellationError {
+        } catch StoryClip.Failure.notLive { motionless.insert(photo)
+        } catch {
+            if !Task.isCancelled { motionless.insert(photo); VoiceSessionController.appLog("story_clip failed \(error)") }
+        }
+        return nil
+    }
+
+    /// Every clip the book needs, for the film.
+    func gather(_ book: StoryBook, progress: (Double) -> Void) async {
+        filmClips = [:]
+        readying?.cancel()
+        guard book.moves, book.style != .classic else { return }
+        for page in 0...book.pages.count where !Task.isCancelled {
+            if let photo = Self.globePhoto(book, page) { _ = await clip(photo) }
+            progress(Double(page + 1) / Double(book.pages.count + 1))
+        }
+    }
+
+    /// What stands in the globe now: the photo, or its Live Photo at this moment.
+    private func living(_ photo: String, _ inside: GlobeInside, moves: Bool, dt: Double, film: Bool, into commands: MTLCommandBuffer) -> GlobeInside {
+        if !film { return clips[photo]?.step(dt, into: commands) ?? inside }
+        guard moves else { return inside }
+        if filmClips[photo] == nil, let url = files[photo], let kit {
+            filmClips = [:]   // one at a time is plenty
+            filmClips[photo] = StoryClipPlayer(url, in: inside, trees: kit.trees, device: device, film: true)
+        }
+        return filmClips[photo]?.step(dt, into: commands) ?? inside
+    }
 
     func shake(after wait: Double = 0) { scene?.shake(after: wait) }
     func feel(acceleration: SIMD3<Double>, turning: SIMD3<Double>) { scene?.feel(acceleration: acceleration, turning: turning) }
@@ -90,7 +164,8 @@ final class StoryRenderer {
         let seen = standing.map { film != nil ? 1 : StoryStage.ease((now - $0.since) / Self.fade) } ?? 0
         if engravings[words] == nil, let image = globe.design.engraving(words) { engravings[words] = GlobeInside.texture(device, image) }
         let scale = film == nil ? pace.detail : 1
-        guard let texture = globe.draw(standing?.inside ?? empty, seen: seen, words: engravings[words], turn: moment.turn, dt: dt,
+        let inside = standing.flatMap { standing in photo.map { living($0, standing.inside, moves: stage.book.moves, dt: dt, film: film != nil, into: commands) } }
+        guard let texture = globe.draw(inside ?? empty, seen: seen, words: engravings[words], turn: moment.turn, dt: dt,
                                        width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, into: commands) else { return }
         pictures["globe"] = Picture(texture: texture, since: film == nil ? sceneSince : -.infinity)
         if film == nil {
@@ -115,7 +190,7 @@ final class StoryRenderer {
             }
         }
         guard book.style != .classic else {
-            (scene, insides, engravings) = (nil, [:], [:])
+            (scene, insides, engravings, clips) = (nil, [:], [:], [:])
             forget(["inside-", "globe"])
             return
         }
@@ -159,7 +234,8 @@ final class StoryRenderer {
         let first = Self.needs(book, page)
         for id in first.globe where !Task.isCancelled { await stand(id, in: book) }
         for id in first.small where !Task.isCancelled { await hang(id) }
-        let globes = book.pages.map(\.main) + (book.style == .classic ? [] : book.cover.prefix(1).filter { id in !book.pages.contains { $0.main == id } }), small = globes + book.pages.flatMap { $0.photos.dropFirst() }
+        let globes = book.pages.map(\.main) + book.cover.prefix(1).filter { id in !book.pages.contains { $0.main == id } }
+        let small = book.pages.flatMap(\.photos) + book.cover.dropFirst().filter { id in !book.pages.contains { $0.photos.contains(id) } }
         let total = Double(globes.count + small.count)
         var done = 0.0
         for id in globes where !Task.isCancelled {
@@ -181,7 +257,7 @@ final class StoryRenderer {
                 if let kit, let globe = await StoryArt.globe(id, behind: true) {
                     let trees = kit.trees, device = device
                     let inside = await Task.detached(priority: .userInitiated) { GlobeInside(photo: globe.behind ?? globe.photo, people: globe.people, trees: trees, device: device) }.value
-                    insides[id] = inside.map { ($0, CACurrentMediaTime()) }
+                    insides[id] = inside.map { ($0, CACurrentMediaTime(), globe.cut) }
                 } else {
                     asked.remove("inside-\(id)"); missing.insert(id)
                 }

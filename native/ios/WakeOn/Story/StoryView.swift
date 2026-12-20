@@ -7,6 +7,8 @@ struct StoryView: View {
     @ObservedObject private var scanner = StoryScanner.shared
     @State private var selected: StorySelection?
     @State private var reading = false
+    @State private var covering = false
+    @State private var words = StoryWords.load()
 
     var body: some View {
         List {
@@ -48,6 +50,16 @@ struct StoryView: View {
                 Section {
                     Button("Open the Book", systemImage: "book") { reading = true }
                         .accessibilityIdentifier("story-open")
+                    Button { covering = true } label: {
+                        LabeledContent {
+                            if let id = StoryBook(months: scanner.months, words: words).cover.first {
+                                StoryImage(id: id, side: 200).scaledToFill().frame(width: 44, height: 44).clipShape(.circle).id(id)
+                            }
+                        } label: {
+                            Label("Cover Photo", systemImage: "snowflake")
+                        }
+                    }
+                    .accessibilityIdentifier("story-cover")
                 }
             }
             // Saved picks stay up while new photos are looked at.
@@ -78,6 +90,10 @@ struct StoryView: View {
             }
         }
         .sheet(item: $selected) { StoryMonthSheet($0) }
+        .sheet(isPresented: $covering) { StoryCoverView(words: $words, months: scanner.months) }
+        .onChange(of: words) { words.save() }
+        // The open book changes them too.
+        .onChange(of: reading) { words = .load() }
         .fullScreenCover(isPresented: $reading) { StoryBookView(months: scanner.months) }
         #if DEBUG
         .onChange(of: scanner.state) { _, state in
@@ -214,7 +230,7 @@ private struct StoryMonthSheet: View {
                             grid = false
                         } label: {
                             Color.clear.aspectRatio(1, contentMode: .fit)
-                                .overlay { StoryImage(id: photo.id, side: 300, frees: true).scaledToFill() }
+                                .overlay { StoryImage(id: photo.id, side: 300, frees: true, badge: true).scaledToFill() }
                                 .clipped()
                                 .overlay(alignment: .bottomTrailing) {
                                     if picked {
@@ -257,20 +273,27 @@ private struct StoryMonthSheet: View {
 }
 
 /// A photo from the library. `network`: fetch it from iCloud when the phone only has a small copy.
-private struct StoryImage: View {
+struct StoryImage: View {
     let id: String
     let side: CGFloat
     var network = false
     /// Lets go of the picture when it scrolls away: a month can have hundreds.
     var frees = false
+    /// Marks the ones that can move in a globe.
+    var badge = false
+    @State private var live = false
     @State private var image: UIImage?
 
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable() } else { Rectangle().fill(.quaternary) }
         }
+        .overlay(alignment: .topLeading) {
+            if live { Image(systemName: "livephoto").font(.caption).foregroundStyle(.white).shadow(radius: 2).padding(5).accessibilityHidden(true) }
+        }
         .onDisappear { if frees { image = nil } }
         .task(id: id) {
+            if badge { live = PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject?.mediaSubtypes.contains(.photoLive) ?? false }
             for await next in Self.images(id: id, side: side, network: network) { image = next }
         }
     }

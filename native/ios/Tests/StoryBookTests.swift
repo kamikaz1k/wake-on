@@ -137,6 +137,39 @@ final class StoryBookTests: XCTestCase {
         print("storm lying", lying.count, "blown away", shot.flakes.filter { $0.p.w < 0 }.count)
     }
 
+    /// Any photo of the year can be in the cover's globe, and stays there whatever else changes.
+    @MainActor func testTheCoverPhotoCanBePicked() throws {
+        var words = StoryWords(), months = months()
+        func book() -> StoryBook { StoryBook(months: months, words: words) }
+        let usual = book().cover
+        XCTAssertEqual(usual.first, book().pages.last?.main, "the last month's, until then")
+        words.putOnCover("elsewhere", book: book())
+        XCTAssertEqual(book().cover, ["elsewhere"] + usual.dropFirst())
+        XCTAssertFalse(book().pages.contains { $0.photos.contains("elsewhere") }, "the months stay as they were")
+        XCTAssertEqual(StoryRenderer.needs(book(), 0).globe, ["elsewhere"])
+        words.style = .classic
+        XCTAssertEqual(StoryRenderer.needs(book(), 0).globe, ["elsewhere"], "Winter Hills too")
+        // Brought out by tapping an ornament, it hangs in its place, and can be brought back.
+        words.swapCover(book(), ornament: 1)
+        XCTAssertEqual(book().cover[0], usual[2]); XCTAssertEqual(book().cover[2], "elsewhere")
+        words.hangAll(in: nil)
+        XCTAssertNotNil(book().designs["elsewhere"])
+        words.putOnCover("elsewhere", book: book())
+        XCTAssertEqual(book().cover, ["elsewhere"] + usual.dropFirst())
+        // A hanging photo leaves the book: the globe keeps the one that was picked.
+        let gone = usual[1]
+        for m in months.indices { months[m].candidates.removeAll { $0.id == gone } }
+        XCTAssertEqual(book().cover.first, "elsewhere"); XCTAssertFalse(book().cover.contains(gone))
+        // Saved, and read again; what was saved before there was such a choice still reads.
+        XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: JSONEncoder().encode(words)), words)
+        XCTAssertNil(try JSONDecoder().decode(StoryWords.self, from: Data("{}".utf8)).coverPick)
+        // Another takes its place and nothing is left of it; then back to the usual one.
+        words.putOnCover("another", book: book())
+        XCTAssertFalse(book().cover.contains("elsewhere"))
+        words.putOnCover(nil, book: book())
+        XCTAssertEqual(book().cover.first, book().pages.last?.main)
+    }
+
     /// What the page in view needs is known, so it can come first.
     @MainActor func testWhatAPageNeeds() {
         let book = StoryBook(months: months(), words: StoryWords())
@@ -174,7 +207,9 @@ final class StoryBookTests: XCTestCase {
         XCTAssertEqual(StoryStage(book: book(), height: 2.17).contents(0).photo, before.cover[3])
         XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: JSONEncoder().encode(words)), words)
         words.cover[1] = "gone"
-        XCTAssertEqual(book().cover, before.cover, "not with a photo that's no longer in the book")
+        XCTAssertFalse(book().cover.contains("gone"), "not with a photo that's no longer in the book")
+        XCTAssertEqual(book().cover.first, before.cover[3], "the globe keeps its photo")
+        XCTAssertEqual(Set(book().cover).count, 5)
     }
 
     /// All five designs on every page, whatever is swapped; one photo, a page or the whole book can

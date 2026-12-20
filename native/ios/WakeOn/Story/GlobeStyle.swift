@@ -205,6 +205,8 @@ struct GlobeInside {
         }
         let info: Info
         let layers: [Layer]
+        /// Their outlines, for snow to lie on.
+        var walls: [(z: Float, thick: Float, tops: [Float])] { info.layers.map { ($0.z, $0.thick, $0.tops) } }
         var lamps: [(SIMD4<Float>, SIMD4<Float>)] { info.lights.map { (GlobeDesign.v($0.pos, $0.r), GlobeDesign.v($0.col, 0)) } }
 
         init(device: MTLDevice) throws {
@@ -235,6 +237,7 @@ struct GlobeInside {
         return canvas.data.flatMap { texture(device, Data(bytes: $0, count: image.width * image.height * 4), image.width, image.height, .bgra8Unorm) }
     }
 
+    static let personAt = (z: Float(0.14), thick: Float(0.04))
     static let person = SIMD4<Float>(-0.69, -0.73, 1.38, 1.38)
 
     /// `photo` nil: a blank card, until there is one.
@@ -243,13 +246,13 @@ struct GlobeInside {
         let alone = photo != nil && people == nil, rect: SIMD4<Float> = alone ? SIMD4(-0.80, -0.72, 1.60, 1.48) : SIMD4(-0.87, -0.72, 1.74, 1.60)
         guard let card = StoryArt.card(photo, shape: CGFloat(rect.w / rect.z)).flatMap({ Self.texture(device, $0) }) else { return nil }
         layers = trees.layers + [Layer(z: alone ? -0.16 : -0.50, thick: 0.02, rect: rect, texture: card, card: true, photo: true)]
-        var tops = trees.info.layers.map { (z: $0.z, thick: $0.thick, tops: $0.tops) }
+        var tops = trees.walls
         if let people, let texture = Self.texture(device, people) {
-            layers.append(Layer(z: 0.14, thick: 0.04, rect: Self.person, texture: texture, photo: true))
-            tops.append((0.14, 0.04, Self.tops(people)))
+            layers.append(Layer(z: Self.personAt.z, thick: Self.personAt.thick, rect: Self.person, texture: texture, photo: true))
+            tops.append((Self.personAt.z, Self.personAt.thick, Self.tops(people)))
         }
         layers.sort { $0.z < $1.z }
-        guard let top = Self.walls(tops, device: device) else { return nil }
+        guard let top = Self.texture(Self.walls(tops), device: device) else { return nil }
         self.top = top
     }
 
@@ -259,20 +262,23 @@ struct GlobeInside {
         guard let canvas = StoryArt.canvas(n, n) else { return [] }
         canvas.draw(people, in: CGRect(x: 0, y: 0, width: n, height: n))
         guard let data = canvas.data?.assumingMemoryBound(to: UInt8.self) else { return [] }
-        return (0..<n).map { i in
+        return tops { column in (0..<n).first { data[($0 * n + Int(column * Float(n))) * 4 + 3] > 128 }.map { Float($0) / Float(n) } }
+    }
+
+    /// `highest`: how far down the picture (0…1) the first of them is, that far across it.
+    static func tops(_ highest: (Float) -> Float?) -> [Float] {
+        (0..<256).map { i in
             let u = ((Float(i) + 0.5) / 128 - 1 - person.x) / person.z
             guard u >= 0, u < 1 else { return -9 }
-            let column = Int(u * Float(n))
-            for row in 0..<n where data[(row * n + column) * 4 + 3] > 128 { return person.y + person.w * (1 - Float(row) / Float(n)) }
-            return -9
+            return highest(u).map { person.y + person.w * (1 - $0) } ?? -9
         }
     }
 
     /// Thin walls with the layers' outlines, seen from above.
-    private static func walls(_ tops: [(z: Float, thick: Float, tops: [Float])], device: MTLDevice) -> MTLTexture? {
+    static func walls(_ tops: [(z: Float, thick: Float, tops: [Float])], on map: [SIMD2<Float>]? = nil, rows: Range<Int> = 0..<256) -> [SIMD2<Float>] {
         let n = 256
-        var map = [SIMD2<Float>](repeating: .zero, count: n * n)
-        for j in 0..<n {
+        var map = map ?? [SIMD2<Float>](repeating: .zero, count: n * n)
+        for j in rows {
             let z = (Float(j) + 0.5) / 128 - 1
             for wall in tops where abs(z - wall.z) < wall.thick && wall.tops.count == n {
                 for i in 2..<n - 2 {
@@ -282,7 +288,18 @@ struct GlobeInside {
                 }
             }
         }
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: n, height: n, mipmapped: false)
+        return map
+    }
+
+    /// People with this outline, where `map` has only the trees, in a texture that had others.
+    static func place(_ people: [Float], on map: [SIMD2<Float>], in texture: MTLTexture) {
+        let n = 256, rows = Int((personAt.z - personAt.thick + 1) * 128) - 1..<Int((personAt.z + personAt.thick + 1) * 128) + 2
+        let map = walls([(personAt.z, personAt.thick, people)], on: map, rows: rows)
+        map.withUnsafeBytes { texture.replace(region: MTLRegionMake2D(0, rows.lowerBound, n, rows.count), mipmapLevel: 0, withBytes: $0.baseAddress! + rows.lowerBound * n * 8, bytesPerRow: n * 8) }
+    }
+
+    static func texture(_ map: [SIMD2<Float>], device: MTLDevice) -> MTLTexture? {
+        let n = 256, d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rg32Float, width: n, height: n, mipmapped: false)
         let texture = device.makeTexture(descriptor: d)
         map.withUnsafeBytes { texture?.replace(region: MTLRegionMake2D(0, 0, n, n), mipmapLevel: 0, withBytes: $0.baseAddress!, bytesPerRow: n * 8) }
         return texture

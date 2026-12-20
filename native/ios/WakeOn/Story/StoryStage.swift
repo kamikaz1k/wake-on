@@ -341,7 +341,7 @@ struct StoryStage {
             bauble(p.page.main, p.x, p.y, 0.056 * (1 + 0.22 * p.z), t: t, shown: shown, into: &out, dim: 0.72 + 0.28 * (p.z + 1) / 2)
         }
         for p in around where p.z < 0 { draw(p) }
-        let hero = book.pages.last?.main ?? ""
+        let hero = book.cover.first ?? ""
         snowGlobe(center.x, y: center.y + 0.06, r: 0.27, photo: hero, month: 12, plate: "plate-year", t: t, stir: max(stir, 0.25), shown: shown, into: &out)
         for p in around where p.z >= 0 { draw(p) }
         text("cover", x, shown: shown, into: &out)

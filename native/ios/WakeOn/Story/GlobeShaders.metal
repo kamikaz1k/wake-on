@@ -505,6 +505,8 @@ kernel void globeSnow(uint gid [[thread_position_in_grid]], constant GlobeU &u [
     float h2 = hash11(id * 1.237 + 7.3), h3 = hash11(id * 2.117 + 3.9), h4 = hash11(id * 4.471 + 9.1);
     float3 x = k.p.xyz, n = normalize(k.n.xyz), v = k.v.xyz, grav = f.grav.xyz; float ph = k.n.w, age = k.v.w + dt, person; bool resting = k.p.w > 0.5;
     float gmag = length(grav); float3 gh = grav / max(gmag, 1e-4); float hs = bed.at(x.xz, person);
+    // Whoever it lay on has moved from under it.
+    if (resting && hs < x.y - 0.05) { resting = false; age = 0; }
     if (resting) {
         if (person < 0.5) {   // a pile that's too steep slumps
             const float e = 0.02; float2 gr = float2(bed.only(x.xz + float2(e, 0)) - bed.only(x.xz - float2(e, 0)), bed.only(x.xz + float2(0, e)) - bed.only(x.xz - float2(0, e))) / (2 * e);

@@ -12,6 +12,7 @@ struct StoryBookView: View {
     @State private var editing = false
     @State private var filming = false
     @State private var choosing = false
+    @State private var covering = false
     /// The ornament that was held, and when: lifting the finger again isn't a tap.
     @State private var held: String?
     @State private var heldAt = Date.distantPast
@@ -49,6 +50,8 @@ struct StoryBookView: View {
                     Spacer()
                     Menu("Change the Look", systemImage: "paintpalette") {
                         Button("Ornaments…", systemImage: "circle.hexagongrid") { held = nil; choosing = true }.accessibilityIdentifier("story-ornaments")
+                        Button("Cover Photo…", systemImage: "photo") { player.turn(-player.page); covering = true }.accessibilityIdentifier("story-cover")
+                        Toggle("Live Photos Move", systemImage: "livephoto", isOn: $words.moves)
                         Picker("Globe", selection: $words.style) {
                             ForEach(GlobeStyle.allCases) { Text($0.name).tag($0) }
                         }
@@ -80,6 +83,11 @@ struct StoryBookView: View {
         .onChange(of: player.page) { held = nil }
         .sheet(isPresented: $choosing) {
             StoryOrnamentsView(words: $words, book: book, page: player.page, photo: held, renderer: player.renderer)
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        }
+        .sheet(isPresented: $covering) {
+            StoryCoverView(words: $words, months: months)
                 .presentationDetents([.medium, .large])
                 .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
@@ -131,6 +139,10 @@ final class StoryPlayer {
     private struct Trip { var page: Int, ornament: Int, photo: String? = nil, next: StoryBook? = nil, left: Double, arrived: Double? = nil }
     @ObservationIgnored private var trip: Trip?
     var flying: Bool { trip != nil }
+    /// Another photo for the globe in view. Snow whirls up over the one before, and settles once
+    /// the new one is there.
+    private struct Change { var next: StoryBook, photo: String, began: Double, swapped: Double? = nil }
+    @ObservationIgnored private var changing: Change?
     private(set) var page = 0
     private var style: GlobeStyle { book?.style ?? StoryWords.load().style }
     /// The last page is out in the snow, whatever the globe stands on.
@@ -159,13 +171,42 @@ final class StoryPlayer {
         if let going = trip, going.next == nil {
             trip?.next = book
             trip?.photo = going.page == 0 ? book.cover.first : book.pages[going.page - 1].main
+        } else if let photo = inGlobe(book), let before = self.book, photo != inGlobe(before), before.style == book.style, !hidden {
+            trip = nil
+            // Tapping through photos, the snow stays up.
+            let now = CACurrentMediaTime(), veil = veil(now)
+            changing = Change(next: book, photo: photo, began: now - Self.rise * veil)
         } else {
             trip = nil
+            if changing?.swapped == nil { changing = nil }
             self.book = book
         }
         renderer?.words(book)
         loading?.cancel()
         loading = Task { await renderer?.prepare(book, page: page) }
+    }
+
+    private func inGlobe(_ book: StoryBook) -> String? { page == 0 ? book.cover.first : book.pages.indices.contains(page - 1) ? book.pages[page - 1].main : nil }
+
+    /// The photo whose Live Photo was asked for.
+    @ObservationIgnored private var playing = ""
+
+    private static let rise = 0.6, settle = 1.1
+    /// How far the snow hides the photo that's changing, 0…1.
+    private func veil(_ now: Double) -> Double {
+        guard let changing else { return 0 }
+        return changing.swapped.map { max(1 - (now - $0) / Self.settle, 0) } ?? min((now - changing.began) / Self.rise, 1)
+    }
+
+    private func exchange(_ now: Double) {
+        guard let going = changing else { return }
+        if let swapped = going.swapped { if now - swapped > Self.settle { changing = nil }; return }
+        // A photo still coming from iCloud is waited for, but not for ever.
+        guard now - going.began >= Self.rise, renderer?.stands(going.photo) == true || now - going.began > 12 else { return }
+        book = going.next
+        changing?.swapped = now
+        stir = 1
+        renderer?.shake()
     }
 
     func drag(_ share: Double) {
@@ -258,6 +299,7 @@ final class StoryPlayer {
         let flight = flight(now), gap = last.map { now - $0 } ?? 0
         let dt = min(max(gap, 0), 0.1), before = position
         last = now
+        exchange(now)
         weather(dt, now: now, still: still)
         // Until the storm is about to clear, there's only the storm.
         guard let book, !hidden || renderer.ready(book, page: page, now: now) > 0.9 else {
@@ -275,6 +317,11 @@ final class StoryPlayer {
             speed = (speed - pull * push) * k
         }
         if abs(Double(page) - position) < 0.0005 { position = Double(page) }
+        // The Live Photo of the page that was turned to.
+        if grabbed == nil, storm == nil, changing?.swapped != nil || changing == nil {
+            let wanted = book.moves && !still ? inGlobe(book) : nil, key = (wanted ?? "") + book.style.rawValue
+            if key != playing { playing = key; renderer.play(book, page: wanted == nil ? nil : page) }
+        }
         // Moving along shakes the globes a little.
         stir = max(stir * exp(-dt / 1.1), min(1, abs(position - before) / max(dt, 0.001) * 0.8))
         let atEnd = position > Double(book.count) - 1.5
@@ -283,7 +330,11 @@ final class StoryPlayer {
         let stage = StoryStage(book: book, height: height, flight: still ? nil : flight)
         let draws = stage.draws(at: position, t: still ? 0 : now.truncatingRemainder(dividingBy: 10_000), stir: still ? 0 : stir,
                                 sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) }
-        return renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, still ? 0 : dt, now, nil) },
+        var moment = stage.moment(at: position)
+        let veil = StoryStage.ease(veil(now))
+        if let mist = moment?.turn.mist { moment?.turn.mist = max(mist, veil) }
+        if let clear = moment?.turn.clear { moment?.turn.clear = clear * (1 - veil) }
+        return renderer.encode(draws, to: pass, height: height, globe: moment.map { ($0, stage, still ? 0 : dt, now, nil) },
                                storm: storm.map { ($0, stage.place(at: position), style, dt, still) })
     }
 }
@@ -468,7 +519,8 @@ private struct StoryFilmSheet: View {
         defer { UIApplication.shared.isIdleTimerDisabled = false }
         let started = Date()
         do {
-            await renderer.prepare(book) { progress = $0 * 0.2 }
+            await renderer.prepare(book) { progress = $0 * 0.1 }
+            await renderer.gather(book) { progress = 0.1 + $0 * 0.1 }
             let url = try await StoryFilm.make(book, with: renderer) { progress = 0.2 + $0 * 0.8 }
             let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
             VoiceSessionController.appLog("story_film pages=\(book.count) ms=\(Int(Date().timeIntervalSince(started) * 1000)) bytes=\(size)")
