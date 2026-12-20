@@ -73,8 +73,9 @@ struct StoryBookView: View {
     private func tap(_ point: CGPoint, in size: CGSize) {
         guard let (page, ornament) = player.ornament(at: point, in: size) else { return player.shake() }
         guard !player.flying else { return }
-        if !reduceMotion { player.bring(ornament) }
-        words.swap(page, ornament: ornament)
+        if !reduceMotion { player.bring(ornament, of: page) }
+        let book = book
+        if page == 0 { words.swapCover(book, ornament: ornament) } else { words.swap(book.pages[page - 1], ornament: ornament) }
     }
 }
 
@@ -117,12 +118,12 @@ final class StoryPlayer {
     }
 
     /// Sends an ornament of this page to the globe; `change` then says what the book becomes.
-    func bring(_ ornament: Int) { trip = Trip(page: page, ornament: ornament, left: CACurrentMediaTime()) }
+    func bring(_ ornament: Int, of page: Int) { trip = Trip(page: page, ornament: ornament, left: CACurrentMediaTime()) }
 
     func change(to book: StoryBook) {
-        if trip != nil, trip?.next == nil, book.pages.indices.contains(page - 1) {
+        if let going = trip, going.next == nil {
             trip?.next = book
-            trip?.photo = book.pages[page - 1].main
+            trip?.photo = going.page == 0 ? book.cover.first : book.pages[going.page - 1].main
         } else {
             trip = nil
             self.book = book
@@ -190,14 +191,13 @@ final class StoryPlayer {
         return .going(trip.page, trip.ornament, after: s)
     }
 
-    /// The page in view, and which of its ornaments is there, the nearest first.
-    func ornament(at point: CGPoint, in size: CGSize) -> (StoryPage, Int)? {
-        guard let book, page > 0, page < book.count - 1 else { return nil }
-        let stage = StoryStage(book: book, height: size.height / size.width), shown = book.pages[page - 1]
-        let x = point.x / size.width - 0.5, y = (point.y - size.height / 2) / size.width
-        // A small one is as easy to tap as the rest.
-        return stage.ornaments(of: shown).enumerated().sorted { $0.element.depth > $1.element.depth }
-            .first { hypot($0.element.x - x, $0.element.y - y) < max($0.element.r * 1.15, 0.085) }.map { (shown, $0.offset) }
+    /// The page in view, and which of its ornaments is there.
+    func ornament(at point: CGPoint, in size: CGSize) -> (page: Int, ornament: Int)? {
+        guard let book, size.width > 0 else { return nil }
+        let hit = StoryStage(book: book, height: size.height / size.width)
+            .ornament(at: (point.x / size.width - 0.5, (point.y - size.height / 2) / size.width), position: position)
+        VoiceSessionController.appLog(String(format: "story_tap page=%.2f x=%.2f y=%.2f ornament=%d", position, point.x / size.width, point.y / size.width, hit?.ornament ?? -1))
+        return hit
     }
 
     /// `still` (Reduce Motion): nothing falls or sways, and pages change at once.

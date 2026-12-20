@@ -130,7 +130,7 @@ final class StoryRenderer {
         }
         words(book)
         await dress(book)
-        let globes = book.pages.map(\.main), small = globes + book.pages.flatMap { $0.photos.dropFirst() }
+        let globes = book.pages.map(\.main) + (book.style == .classic ? [] : book.cover.prefix(1).filter { id in !book.pages.contains { $0.main == id } }), small = globes + book.pages.flatMap { $0.photos.dropFirst() }
         let total = Double(globes.count + small.count)
         var done = 0.0
         for id in globes where !Task.isCancelled {

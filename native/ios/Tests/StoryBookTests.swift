@@ -89,6 +89,45 @@ final class StoryBookTests: XCTestCase {
         XCTAssertEqual(page().main, start[4])
     }
 
+    /// The cover is the first page anyone sees: its ornaments can be put in its globe too.
+    func testTheCoversOrnamentsSwapToo() throws {
+        var words = StoryWords()
+        func book() -> StoryBook { StoryBook(months: months(), words: words) }
+        let before = book()
+        XCTAssertEqual(before.cover.count, 5)
+        words.swapCover(before, ornament: 2)
+        XCTAssertEqual(book().cover, [before.cover[3], before.cover[1], before.cover[2], before.cover[0], before.cover[4]])
+        XCTAssertEqual(book().pages, before.pages, "the months keep theirs")
+        XCTAssertEqual(StoryStage(book: book(), height: 2.17).contents(0).photo, before.cover[3])
+        XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: JSONEncoder().encode(words)), words)
+        words.cover[1] = "gone"
+        XCTAssertEqual(book().cover, before.cover, "not with a photo that's no longer in the book")
+    }
+
+    /// Every ornament on every page answers a finger a little off its middle, or on its neck.
+    func testEveryOrnamentCanBeTapped() {
+        for style in GlobeStyle.allCases {
+            var words = StoryWords()
+            words.style = style
+            let book = StoryBook(months: months(), words: words)
+            for height in [16.0 / 9, 2868.0 / 1320] {
+                let stage = StoryStage(book: book, height: height)
+                for index in 1..<(book.count - 1) {
+                    for (i, o) in stage.ornaments(of: book.pages[index - 1]).enumerated() {
+                        for (dx, dy) in [(0.0, 0.0), (0.6, 0.0), (-0.6, 0.0), (0.0, 0.7), (0.0, -1.2)] {
+                            let hit = stage.ornament(at: (o.x + dx * o.r, o.y + dy * o.r), position: Double(index))
+                            XCTAssertTrue(hit?.page == index && hit?.ornament == i, "\(style) page \(index) ornament \(i) at \(dx), \(dy)")
+                        }
+                    }
+                    XCTAssertNil(stage.ornament(at: (0, 0.2), position: Double(index)), "the globe itself is for shaking")
+                }
+                let cover = stage.ornament(at: (0.35, 0.6 - height / 2), position: 0)
+                XCTAssertEqual(cover?.ornament, style == .classic ? nil : 0)
+                XCTAssertNil(stage.ornament(at: (0.35, 0.6 - height / 2), position: Double(book.count - 1)), "nothing to put it in on the tree's page")
+            }
+        }
+    }
+
     /// It leaves its thread, vanishes in the globe's snow, and the other one comes out where it went in.
     func testTheFlightIntoTheGlobe() {
         let book = StoryBook(months: months(), words: StoryWords())

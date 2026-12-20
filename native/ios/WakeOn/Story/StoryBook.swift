@@ -18,6 +18,8 @@ struct StoryBook: Equatable {
     var letter: String
     var year: Int
     var pages: [StoryPage]
+    /// The cover's photos: the one in its globe, then up to four that hang from the garland.
+    var cover: [String]
     var style: GlobeStyle
     /// Cover, months, ending.
     var count: Int { pages.count + 2 }
@@ -40,6 +42,9 @@ struct StoryBook: Equatable {
             return StoryPage(month: number, start: month.start, photos: hung ?? [main] + best.filter { $0 != main },
                              line: words.lines[key] ?? StoryWords.lines[number - 1])
         }
+        let some = pages.enumerated().filter { [every = max(pages.count / 4, 1)] in $0.offset % every == 0 }.map(\.element.main)
+        let known = Set(pages.flatMap(\.photos))
+        cover = !words.cover.isEmpty && known.isSuperset(of: words.cover) ? words.cover : (pages.last.map { [$0.main] } ?? []) + some.prefix(4)
     }
 }
 
@@ -54,6 +59,8 @@ struct StoryWords: Codable, Equatable {
     var mains: [String: String] = [:]
     /// A month's photos after swapping some into the globe: that one, then the ornaments in their places.
     var orders: [String: [String]] = [:]
+    /// The cover's photos after swapping one into its globe; empty until then.
+    var cover: [String] = []
     var style = GlobeStyle.ormolu
 
     static let lines = [
@@ -80,6 +87,13 @@ struct StoryWords: Codable, Equatable {
         orders[Self.key(page.start)] = photos
     }
 
+    /// The same on the cover.
+    mutating func swapCover(_ book: StoryBook, ornament: Int) {
+        guard book.cover.indices.contains(ornament + 1) else { return }
+        cover = book.cover
+        cover.swapAt(0, ornament + 1)
+    }
+
     static func key(_ month: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month], from: month)
         return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
@@ -96,6 +110,7 @@ struct StoryWords: Codable, Equatable {
         lines = try c.decodeIfPresent([String: String].self, forKey: .lines) ?? lines
         mains = try c.decodeIfPresent([String: String].self, forKey: .mains) ?? mains
         orders = try c.decodeIfPresent([String: [String]].self, forKey: .orders) ?? orders
+        cover = try c.decodeIfPresent([String].self, forKey: .cover) ?? cover
         style = (try? c.decodeIfPresent(GlobeStyle.self, forKey: .style)) ?? style
     }
 

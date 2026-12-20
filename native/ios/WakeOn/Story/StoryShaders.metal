@@ -142,14 +142,23 @@ struct Cut { float3 normal; float fresnel, edge, cover; float3 mirrored; float4 
 /// How far apart neighbouring pixels are in a picture, as the level of it to read.
 static float levelOf(float2 texels) { float2 a = dfdx(texels), b = dfdy(texels); return 0.5 * log2(max(max(dot(a, a), dot(b, b)), 1e-8)); }
 
-/// Out of focus, a point is a disc. Nineteen places that fill one evenly: the middle, six round
-/// it, twelve round those. Each is read from a level of the picture as coarse as they are apart,
-/// so the disc is smooth and nothing shows twice.
-static float2 discAt(int i) {
-    if (i == 0) return float2(0);
-    if (i < 7) { float a = (i - 1) * 1.0471976; return 0.46 * float2(cos(a), sin(a)); }
-    float a = (i - 7) * 0.5235988 + 0.2617994; return 0.90 * float2(cos(a), sin(a));
+// Out of focus, a lens spreads every point into an even disc with an edge, in proportion to its
+// light. So: samples spread evenly over a disc (a sunflower's spiral), added up as light and not as
+// stored colours, with the light a photo clips at white given back, so a bright point opens into a
+// bright disc. A bell-shaped or gamma-space blur only looks smeared.
+constant int lensPlaces = 64;
+/// The most a point spreads, in radii of what is blurred (`clip.x` 1).
+constant float lensReach = 0.2;
+static float2 lensAt(int i) { float a = i * 2.39996323; return sqrt((i + 0.5) / lensPlaces) * float2(cos(a), sin(a)); }
+/// The level of a picture as coarse as the samples are apart, for a disc this many texels in radius.
+static float lensLevel(float texels) { return log2(max(texels * 1.77 / sqrt(float(lensPlaces)), 1e-4)); }
+/// A stored colour (times its cover) as light. `spark`: how much more the whitest really was.
+static float4 asLight(float4 c, float spark) {
+    // By what it adds to the page, not by its own colour: a thin pale veil of glass is no lamp.
+    float3 l = pow(max(c.rgb / max(c.a, 1e-3), 0.0), 2.2); float top = max(c.r, max(c.g, c.b));
+    return float4(l * (1 + spark * smoothstep(0.82, 1.0, top)) * c.a, c.a);
 }
+static float4 asStored(float4 c) { return float4(min(pow(c.rgb / max(c.a, 1e-3), 1 / 2.2), 1.0) * c.a, c.a); }
 
 static Cut cutAt(texture2d<float> cut, texture2d<float> rooms, float2 uv, float3 tile, float2 q, float roll, float turn, float row, float lod) {
     constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
@@ -262,7 +271,8 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
         float stem = smoothstep(0.05, 0.03, abs(p.x)) * step(0.7, p.y);
         c = float4(in.color.rgb * (1.05 - 0.28 * vein - 0.12 * step(0, p.x)), 1) * max(smoothstep(0.04, -0.04, e), stem); break;
     }
-    case 13: c = float4(in.color.rgb, 1) * smoothstep(1.0, 0.2, abs(p.x)) * 0.8; break;
+    case 13: // a thread; `param`: how much of it its ends fade over, out of focus
+        c = float4(in.color.rgb, 1) * smoothstep(1.0, 0.2, abs(p.x)) * 0.8 * (param > 0 ? smoothstep(1.0, 1 - param, abs(p.y)) : 1); break;
     case 15: c = float4(in.color.rgb, 1) * 0.6 * pow(saturate(1 - d), 1.4); break;
     case 17: { // a baked picture in the room's light, with its shadow on the wall
         // It may repeat sideways (the garland), and the sprite may reach below the picture by
@@ -283,17 +293,17 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
     }
     case 19: { // a photo in a ball of blown glass, with its ring, its tag and its drift of crystal
         constexpr sampler ps(filter::linear, mip_filter::linear, address::clamp_to_edge);
-        // The picture is 2.2 by 2.8 of the ball's radius, and the sprite 1.12 of that, with room
-        // for it to spread when it's out of focus (`clip.x`: 0 sharp … 1, a disc 0.12 of the radius across).
-        float blur = in.clip.x; int places = blur > 0.01 ? 19 : 1;
-        float2 uv0 = p * 0.56 + 0.5, disc = blur * 0.06 / float2(2.2, 2.8);
+        // The picture is 2.2 by 2.8 of the ball's radius, and the sprite 1.2 of that, with room
+        // for it to spread when it's out of focus (`clip.x`: 0 sharp … 1).
+        float blur = in.clip.x; int places = blur > 0.01 ? lensPlaces : 1;
+        float2 uv0 = p * 0.6 + 0.5, disc = blur * lensReach / float2(2.2, 2.8);
         float2 wide = float2(ornament.get_width() * 0.5, ornament.get_height()), photo = float2(tex.get_width(), tex.get_height()) * float2(2.2, 2.8) / 1.72;
-        float apart = places > 1 ? log2(0.46 * disc.x) + 0.5 : -20.0;
-        float lodGlass = max(levelOf(uv0 * wide), apart + log2(wide.x)), lodPhoto = max(levelOf(uv0 * photo), apart + log2(photo.x));
+        float lodGlass = levelOf(uv0 * wide), lodPhoto = levelOf(uv0 * photo);
+        if (places > 1) { lodGlass = max(lodGlass, lensLevel(disc.x * wide.x)); lodPhoto = max(lodPhoto, lensLevel(disc.x * photo.x)); }
         float squeeze = cos(in.extra.y);   // it turns a little on its thread, and the print with it
         c = float4(0);
         for (int i = 0; i < places; i++) {
-            float2 uv = uv0 + discAt(i) * disc;
+            float2 uv = places > 1 ? uv0 + lensAt(i) * disc : uv0;
             if (any(uv < 0) || any(uv > 1)) continue;
             // `q` is from the ball's middle, in radii, y down.
             float2 q = float2((uv.x - 0.5) * 2.2, (uv.y - 0.607) * 2.8);
@@ -308,31 +318,36 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
             g.rgb += float3(1.0, 0.60, 0.26) * in.extra.w * g.a * (0.10 + 0.30 * smoothstep(-0.6, 1.0, q.y));
             // Over the photo the glass is at its clearest, so a face stays a face; the drift lies in front.
             g *= 1 - 0.45 * melt * thin * smoothstep(0.62, 0.40, q.y);
-            c += g + float4(picture, 1) * melt * (1 - g.a);
+            float4 one = float4(picture, 1) * melt * (1 - g.a);
+            c += places > 1 ? asLight(g, 4) + asLight(one, 0) : g + one;
         }
-        c /= float(places); break;
+        c /= float(places);
+        if (places > 1) c = asStored(c);
+        break;
     }
     case 20: { // a snowflake of cut crystal, turning on its thread; `clip.x`: out of focus, as the ball
-        float turn = in.extra.x, design = in.extra.z, blur = in.clip.x, across = max(cos(turn), 0.25); int places = blur > 0.01 ? 19 : 1;
+        float turn = in.extra.x, design = in.extra.z, blur = in.clip.x, across = max(cos(turn), 0.25); int places = blur > 0.01 ? lensPlaces : 1;
         float3 tile = float3(512 * fmod(design, 2.0), 256 * floor(design / 2), 256);
-        float2 q0 = float2(p.x / across, p.y) * 1.12, disc = blur * 0.06 * float2(1 / across, 1);
-        float lod = max(levelOf(q0 * 128), places > 1 ? log2(0.46 * disc.y * 128) + 0.5 : -20.0);
+        float2 q0 = float2(p.x / across, p.y) * 1.2, disc = blur * lensReach * float2(1 / across, 1);
+        float lod = max(levelOf(q0 * 128), places > 1 ? lensLevel(disc.y * 128) + 1.5 : -20.0); // coarser: cut facets jump from dark to bright, and would leave a grain
         c = float4(0);
         for (int i = 0; i < places; i++) {
-            float2 q = q0 + discAt(i) * disc;
+            float2 q = places > 1 ? q0 + lensAt(i) * disc : q0;
             Cut g = cutAt(cut, rooms, q * 0.5 + 0.5, tile, q, in.look.x, turn, in.extra.y, lod);
             float3 col = 0.08 + 1.25 * through(rooms, g.from, q, in.look.x, turn, in.extra.y) + g.fresnel * g.mirrored
                 + g.edge * (0.35 + 0.65 * saturate(0.3 - g.normal.x * 0.6 + g.normal.y * 0.7));
-            c += clearGlass(col, 0.42, g.cover);
+            float4 one = clearGlass(col, 0.42, g.cover);
+            c += places > 1 ? asLight(one, 1) : one;
         }
         c /= float(places);
+        if (places > 1) c = asStored(c);
         c.rgb *= in.color.rgb; break;
     }
     case 21: { // light caught by a facet: a small star; out of focus (`param`, 0…1) a soft disc
         float2 a = abs(p);
         float rays = exp(-a.x * 5) * exp(-a.y * 60) + exp(-a.y * 5) * exp(-a.x * 60);
         float star = (rays * 0.9 + exp(-r2 * 40) * 0.8) * saturate(1.2 - 1.2 * d);
-        float wide = max(0.15 * param, 0.02), round = smoothstep(wide, wide * 0.8, sqrt(r2)) * 0.012 / (wide * wide);
+        float wide = max(0.476 * param, 0.02), round = smoothstep(wide, wide * 0.8, sqrt(r2)) * 0.012 / (wide * wide);
         c = float4(in.color.rgb * mix(star, min(round, 1.0), saturate(param * 4)), 0); break;
     }
     case 16: { // snow heaped against something
