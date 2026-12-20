@@ -12,13 +12,12 @@ struct StoryCoverView: View {
     let use: () -> Void
     /// Whether the grid is on its way, for whoever draws behind it.
     let scrolling: (Bool) -> Void
-    @State private var months: [StoryMonthPhotos]
+    private let year: [StoryPicker.Month]
+    @State private var months: [StoryMonthPhotos] = []
     @Environment(\.dismiss) private var dismiss
 
     init(months: [StoryPicker.Month], shown: String?, trying: Binding<StoryCoverPick?>, scrolling: @escaping (Bool) -> Void, use: @escaping () -> Void) {
-        (self.shown, _trying, self.scrolling, self.use) = (shown, trying, scrolling, use)
-        // Once: it's a search through the whole year.
-        _months = State(initialValue: StoryScanner.shared.all(in: months).filter { !$0.photos.isEmpty })
+        (self.shown, _trying, self.scrolling, self.use, year) = (shown, trying, scrolling, use, months)
     }
 
     var body: some View {
@@ -38,14 +37,18 @@ struct StoryCoverView: View {
                                     .font(.headline)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.horizontal).padding(.vertical, 6)
-                                    .background(.bar)
+                                    .background(Color(.systemBackground))
                             }
                         }
                     }
                 }
                 .contentMargins(.bottom, 24, for: .scrollContent)
                 .modifier(Scrolling(tell: scrolling))
-                .onAppear { scroll.scrollTo(shown, anchor: .center) }
+                .onAppear {
+                    // Once, and not whenever this is made again: it's a search through the whole year.
+                    if months.isEmpty { months = StoryScanner.shared.all(in: year).filter { !$0.photos.isEmpty } }
+                    Task { scroll.scrollTo(shown, anchor: .center) }
+                }
             }
             .navigationTitle("Cover Photo")
             .navigationBarTitleDisplayMode(.inline)
@@ -59,7 +62,9 @@ struct StoryCoverView: View {
                 }
             }
         }
-        .task { await StoryLibrary.shared.warm(months.flatMap { $0.photos.map(\.id) }) }
+        // Solid: blurring a globe in which it snows, for every frame, costs more than the globe.
+        .presentationBackground(Color(.systemBackground))
+        .task(id: months.count) { await StoryLibrary.shared.warm(months.flatMap { $0.photos.map(\.id) }) }
         .sensoryFeedback(.selection, trigger: shown)
         .onDisappear { scrolling(false) }
     }

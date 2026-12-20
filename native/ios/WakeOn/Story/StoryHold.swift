@@ -35,14 +35,16 @@ struct StoryHolder: @unchecked Sendable {
     private struct Point { var at: SIMD2<Double>, slope: SIMD2<Double>, value: Double }
     private let points: [Point], gray: Gray
 
-    init(_ gray: Gray) {
+    /// `within`: the part of it that's a picture, in pixels; all of it when nil.
+    init(_ gray: Gray, within part: CGRect? = nil) {
         self.gray = gray
         var points: [Point] = []
-        let (w, h, cell) = (gray.width, gray.height, 6)
+        let (w, h, cell) = (gray.width, gray.height, 8)
         gray.bytes.withUnsafeBufferPointer { p in
             // The strongest edge of every small square, so all of the picture has its say.
             for top in stride(from: 3, to: h - cell - 3, by: cell) {
                 for left in stride(from: 3, to: w - cell - 3, by: cell) {
+                    if let part, !part.contains(CGRect(x: left - 2, y: top - 2, width: cell + 4, height: cell + 4)) { continue }
                     var best = 0, found: Point?
                     for y in top..<top + cell {
                         for x in left..<left + cell {
@@ -61,7 +63,10 @@ struct StoryHolder: @unchecked Sendable {
     }
 
     /// Where this picture's points are in `other`, which has the same size. Nil when it can't tell.
-    func find(in other: Gray) -> StoryHold? {
+    func find(in other: Gray) -> StoryHold? { search(other)?.hold }
+
+    /// `left`: how much they still differ there, in shades of gray.
+    func search(_ other: Gray) -> (hold: StoryHold, left: Double)? {
         guard other.width == gray.width, other.height == gray.height, points.count > 40 else { return nil }
         var start = StoryHold()
         let request = VNTranslationalImageRegistrationRequest(targetedCGImage: other.image)
@@ -69,7 +74,7 @@ struct StoryHolder: @unchecked Sendable {
             start.move = SIMD2(-found.tx, found.ty)
         }
         // It's sometimes far off; then they're nearer as they are.
-        return [start, StoryHold()].compactMap { follow($0, other) }.min { $0.left < $1.left }.flatMap { $0.left < 24 ? $0.hold : nil }
+        return [start, StoryHold()].compactMap { follow($0, other) }.min { $0.left < $1.left }.flatMap { $0.left < 24 ? $0 : nil }
     }
 
     /// `left`: how much they differ in the end, in shades of gray, for most of the points.

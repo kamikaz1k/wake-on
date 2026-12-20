@@ -117,6 +117,9 @@ def build() -> tuple[bool, str]:
     log("building" + (" (App Store Connect key)" if flags else ""))
     result = subprocess.run(
         ["xcodebuild", "-project", str(PROJECT), "-scheme", "WakeOn", "-configuration", "Debug",
+         # With the debug tools in, but as fast as what testers get: unoptimized, lining up a Live
+         # Photo took 13 s instead of one or two, and scrolling suffers as well.
+         "SWIFT_OPTIMIZATION_LEVEL=-O",
          "-destination", "generic/platform=iOS", "-derivedDataPath", str(DERIVED),
          "-allowProvisioningUpdates", *flags, f"DEVELOPMENT_TEAM={TEAM}",
          f"CURRENT_PROJECT_VERSION={number}", f"PIXIE_COMMIT={commit()}", *admin_flag(), "build"],

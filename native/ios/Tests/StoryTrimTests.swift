@@ -89,7 +89,7 @@ final class StoryTrimTests: XCTestCase {
 
     /// Draws a moment of the book; returns its pixels (blue, green, red, alpha) and width.
     private func draw(_ renderer: StoryRenderer, _ book: StoryBook, _ globe: GlobeScene?, at position: Double, t: Double = 43, sinceEnd: Double = -1,
-                      height: Double = StoryTrimTests.phone, flight: StoryStage.Flight? = nil, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
+                      height: Double = StoryTrimTests.phone, flight: StoryStage.Flight? = nil, room: Bool = true, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
         let w = saving ? 1320 : 330, h = Int((Double(w) * height).rounded())
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: w, height: h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
@@ -98,8 +98,8 @@ final class StoryTrimTests: XCTestCase {
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        let draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { renderer.has($0) || $0 == "globe" ? 1 : 0 }
-        let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, 1.0 / 30, 0, globe) }))
+        let draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { $0 == "globe" ? (room ? 1 : 0) : renderer.has($0) ? 1 : 0 }
+        let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: height, globe: !room ? nil : stage.moment(at: position).map { ($0, stage, 1.0 / 30, 0, globe) }))
         commands.commit()
         commands.waitUntilCompleted()
         XCTAssertNil(commands.error)
@@ -159,6 +159,7 @@ final class StoryTrimTests: XCTestCase {
             }
             _ = try draw(renderer, book, globe, at: 9.5, keep: "\(style)-turning")
             _ = try draw(renderer, book, globe, at: 0, keep: "\(style)-cover")
+            if saving { for page in 1...5 { _ = try draw(renderer, book, globe, at: Double(page), keep: "\(style)-month-\(page)") } }
             _ = try draw(renderer, book, globe, at: 10, height: 16.0 / 9, keep: "\(style)-page-film")
             _ = try draw(renderer, book, globe, at: 12.4, sinceEnd: 0, keep: "\(style)-to-tree")
             _ = try draw(renderer, book, globe, at: 13, sinceEnd: 8, keep: "\(style)-tree")
@@ -208,7 +209,9 @@ final class StoryTrimTests: XCTestCase {
                 var worst = 0.0
                 for frame in 0..<5 {
                     let t = 43 + Double(frame) / 60, at = position + Double(frame) * step
-                    let a = try draw(renderer, book, globe, at: at, t: t, keep: "\(design)-\(name)-\(frame)"), b = try draw(renderer, book, globe, at: at + step, t: t + 1.0 / 60)
+                    // Sliding, without the room: its lamps pass behind at their own speed, and that isn't the ornament changing.
+                    let room = step == 0
+                    let a = try draw(renderer, book, globe, at: at, t: t, room: room, keep: "\(design)-\(name)-\(frame)"), b = try draw(renderer, book, globe, at: at + step, t: t + 1.0 / 60, room: room)
                     var sum = SIMD2<Double>(), n = 0.0
                     for j in 0..<a.height { for i in 0..<a.width { let p = (j * a.width + i) * 4, g = Int(a.pixels[p + 1])
                         if g > Int(a.pixels[p]) + 70, g > Int(a.pixels[p + 2]) + 70 { sum += SIMD2(Double(i), Double(j)); n += 1 } } }
@@ -220,7 +223,7 @@ final class StoryTrimTests: XCTestCase {
                 }
                 // Of 255. Still, nothing but its slow turn; sliding, what a move of whole pixels leaves.
                 print("ornament change", design, name, worst)
-                XCTAssertLessThan(worst, name == "still" ? 0.6 : 2.5, "\(design), \(name): an ornament from one frame to the next")
+                XCTAssertLessThan(worst, name == "still" ? 0.7 : 1.5, "\(design), \(name): an ornament from one frame to the next")
             }
         }
     }

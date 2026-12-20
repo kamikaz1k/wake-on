@@ -22,6 +22,17 @@ enum GlobeStyle: String, Codable, CaseIterable, Identifiable {
     var ink: SIMD3<Float> { self == .delft ? StoryStage.rgb(0x1B2C55) : StoryStage.rgb(0xFFF3DC) }
     var pale: Bool { self == .delft }
 
+    /// How high the ball's middle is above the table, in its radii: each stand has its own height.
+    var rise: Double {
+        switch self {
+        case .classic: 0
+        case .ormolu: 1.8
+        case .hearth: 1.7
+        case .palace: 2.06
+        case .delft: 1.92
+        }
+    }
+
     fileprivate var font: String {
         switch self {
         case .hearth: "Copperplate-Bold"
