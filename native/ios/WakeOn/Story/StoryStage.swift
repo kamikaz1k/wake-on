@@ -25,6 +25,21 @@ struct StoryDraw {
     var texture: String?
 }
 
+/// The camera that sees what hangs in the room. How large a thing is, how far out of focus and how
+/// fast it passes all follow from how far it is. Distances are in those of the garland, which is
+/// in focus: 0.8 is a fifth nearer the reader.
+enum StoryLens {
+    /// How far a point spreads, in screen widths, for something endlessly far away.
+    static let aperture = 0.035
+    /// Spread too small to see: within this, a thing is sharp.
+    static let sharp = 0.0017
+
+    /// A thing of this size, as large as it looks from here.
+    static func size(_ real: Double, at distance: Double) -> Double { real / distance }
+    /// The radius of the disc a point spreads into, in screen widths.
+    static func spread(at distance: Double) -> Double { max(0, aperture * abs(distance - 1) / distance - sharp) }
+}
+
 /// Where everything in the book is at a moment: the live book and the film draw the same thing.
 /// The book is one long winter scene under a garland. The camera travels along it from the cover,
 /// past a snow globe for each month, to a lit tree.
@@ -201,9 +216,9 @@ struct StoryStage {
 
     private func hang(_ page: StoryPage?, _ x: Double, index: Int, behind: Bool, t: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
         guard let page else { return }
-        for (i, ornament) in ornaments(of: page).enumerated().sorted(by: { $0.element.depth < $1.element.depth }) where (ornament.depth < 0) == behind {
+        for (i, ornament) in ornaments(of: page).enumerated().sorted(by: { $0.element.distance > $1.element.distance }) where ornament.behind == behind {
             if let flight, flight.page == index, flight.ornament == i { continue }
-            let px = Self.across(x, ornament.depth) + ornament.x
+            let px = Self.across(x, ornament.distance) + ornament.x
             thread(from: (px, ornament.hook), to: (px, ornament.y - ornament.r * Self.eye(book.design(ornament.photo))), blur: ornament.blur * ornament.r * Self.reach, into: &out)
             bauble(ornament.photo, px, ornament.y, ornament.r, t: t, shown: shown, into: &out, blur: ornament.blur)
         }
@@ -214,7 +229,7 @@ struct StoryStage {
         guard let flight, let page = trimmings(flight.page) else { return }
         let all = ornaments(of: page), x = (Double(flight.page) - position) * Self.spacing
         guard all.indices.contains(flight.ornament), abs(x) < 1.12 else { return }
-        let o = all[flight.ornament], u = flight.away, from = Self.across(x, o.depth) + o.x
+        let o = all[flight.ornament], u = flight.away, from = Self.across(x, o.distance) + o.x
         // It drops a little as it comes free, so its way is a curve.
         let px = from + (x + globe.x - from) * u, py = o.y + (globe.y - o.y) * u + 0.07 * sin(.pi * u), r = o.r + (globe.r * 0.9 - o.r) * u
         let tied = max(0, 1 - u * 12)
@@ -224,7 +239,7 @@ struct StoryStage {
 
     /// Where a page's middle is for something nearer or further than the garland: it passes
     /// faster or slower.
-    private static func across(_ x: Double, _ depth: Double) -> Double { x * (1 + 0.3 * depth) }
+    private static func across(_ x: Double, _ distance: Double) -> Double { x / distance }
     /// From an ornament's middle up to where its thread ties on, in radii.
     static let eye = 1.55
     /// The same for one design: the top of its ring.
@@ -240,18 +255,41 @@ struct StoryStage {
     /// far a point spreads at most, in radii. As in the shader.
     static let room = 1.2, reach = 0.2
 
-    /// `depth`: -1 behind the garland … 0 under it … 1 near the reader. `hook`: how high its thread goes.
-    struct Ornament { var photo: String; var x: Double; var y: Double; var r: Double; var depth: Double; var blur: Double; var hook: Double }
+    /// Something on a thread. `distance`: from the reader, as in `StoryLens`; the rest follows from it.
+    struct Hung {
+        var x: Double, y: Double, r: Double, distance: Double
+        /// How high its thread goes: to the garland, or past the top of the screen when it's nearer.
+        var hook: Double
+        /// Behind the garland, or before it.
+        var behind: Bool { distance > 1.12 }
+        var near: Bool { distance < 0.9 }
+        /// For the shader: 1 is a spread of `reach` of its radius.
+        var blur: Double { min(StoryLens.spread(at: distance) / (StoryStage.reach * r), 1) }
+
+        init(_ x: Double, _ y: Double, real: Double, distance: Double, half: Double) {
+            (self.x, self.y, self.distance) = (x, y, distance)
+            r = StoryLens.size(real, at: distance)
+            hook = distance < 0.9 ? -half - 0.02 : StoryStage.garlandY(x, half: half)
+        }
+    }
+    @dynamicMemberLookup struct Ornament {
+        var photo: String, hung: Hung
+        subscript<T>(dynamicMember path: KeyPath<Hung, T>) -> T { hung[keyPath: path] }
+    }
+    /// Every ornament is this large, and every snowflake, seen from where the garland hangs.
+    static let ornamentSize = 0.111, flakeSize = 0.049
 
     /// The month's other photos. They hang still, at different depths: two under the garland, in
     /// focus, one close to the reader and one behind. Also where to tap.
     func ornaments(of page: StoryPage) -> [Ornament] {
-        let spots = [(0.350, 0.605, 0.118, 0.0, 0.0), (-0.130, 0.425, 0.104, 0.0, 0.0), (-0.350, 0.660, 0.140, 1.0, 0.28), (0.140, 0.345, 0.074, -1.0, 0.45)]
+        // Where on the screen, and how far.
+        let spots = [(0.350, 0.605, 0.97), (-0.130, 0.425, 1.035), (-0.350, 0.660, 0.81), (0.112, 0.345, 1.27)]
         let side = Self.side(page.month)
         return zip(page.photos.dropFirst(), spots).enumerated().map { i, item in
             let (photo, spot) = item, n = Double(page.month * 4 + i)
             let x = side * spot.0 + 0.012 * (Self.hash(n) - 0.5), y = spot.1 + 0.024 * (Self.hash(n + 0.5) - 0.5) - half
-            return Ornament(photo: photo, x: x, y: y, r: spot.2, depth: spot.3, blur: spot.4, hook: spot.3 > 0 ? -half - 0.02 : Self.garlandY(x, half: half))
+            // No two pages hang them quite alike.
+            return Ornament(photo: photo, hung: Hung(x, y, real: Self.ornamentSize, distance: spot.2 * (1 + 0.03 * (Self.hash(n + 0.25) - 0.5)), half: half))
         }
     }
 
@@ -261,24 +299,27 @@ struct StoryStage {
         let index = Int(position.rounded())
         guard let page = trimmings(index) else { return nil }
         let x = (Double(index) - position) * Self.spacing
-        func off(_ o: Ornament) -> Double { hypot(Self.across(x, o.depth) + o.x - point.x, (o.y - 0.2 * o.r - point.y) * 0.9) / max(o.r * 1.45, 0.11) }
+        func off(_ o: Ornament) -> Double { hypot(Self.across(x, o.distance) + o.x - point.x, (o.y - 0.2 * o.r - point.y) * 0.9) / max(o.r * 1.45, 0.11) }
         return ornaments(of: page).map(off).enumerated().filter { $0.element < 1 }.min { $0.element < $1.element }.map { (index, $0.offset) }
     }
 
     /// Every other page is the other way round.
     private static func side(_ month: Int) -> Double { month % 2 == 0 ? -1 : 1 }
 
-    struct Flake { var x: Double; var y: Double; var r: Double; var turn: Double; var design: Int; var depth: Double; var blur: Double; var hook: Double }
+    @dynamicMemberLookup struct Flake {
+        var hung: Hung, turn: Double, design: Int
+        subscript<T>(dynamicMember path: KeyPath<Hung, T>) -> T { hung[keyPath: path] }
+    }
 
     /// Crystal snowflakes on the garland of a page, between the photos and above the globe, near
     /// and far too. They turn on their threads. They aren't for tapping.
     func flakes(page index: Int, t: Double) -> [Flake] {
-        let spots = [(-0.270, 0.315, 0.052, 0.0, 0.0), (0.262, 0.385, 0.046, 0.0, 0.0), (-0.445, 0.380, 0.072, 1.0, 0.55), (0.440, 0.300, 0.032, -1.0, 0.5)]
+        let spots = [(-0.270, 0.315, 0.96), (0.262, 0.385, 1.05), (-0.445, 0.380, 0.77), (0.440, 0.300, 1.30)]
         let side = Self.side(book.pages.indices.contains(index - 1) ? book.pages[index - 1].month : 1)
         return spots.enumerated().map { i, spot in
-            let n = Double(index * 4 + i), x = side * spot.0
-            return Flake(x: x, y: spot.1 - half, r: spot.2, turn: 0.95 * sin(t * (0.33 + 0.2 * Self.hash(n + 5)) + n * 1.7), design: (index + i) % 4,
-                         depth: spot.3, blur: spot.4, hook: spot.3 > 0 ? -half - 0.02 : Self.garlandY(x, half: half))
+            let n = Double(index * 4 + i)
+            return Flake(hung: Hung(side * spot.0, spot.1 - half, real: Self.flakeSize, distance: spot.2 * (1 + 0.05 * (Self.hash(n + 2) - 0.5)), half: half),
+                         turn: 0.95 * sin(t * (0.33 + 0.2 * Self.hash(n + 5)) + n * 1.7), design: (index + i) % 4)
         }
     }
 
@@ -501,12 +542,12 @@ struct StoryStage {
         let light = room.light + (dusk.light - room.light) * Float(night), lamps = room.lamps + (dusk.lamps - room.lamps) * night
         let all = flakes(page: index, t: t)
         func hang(_ f: Flake) {
-            let fx = Self.across(x, f.depth) + f.x
+            let fx = Self.across(x, f.distance) + f.x
             thread(from: (fx, f.hook), to: (fx, f.y - f.r), blur: f.blur * f.r * Self.reach, into: &out)
             flake(fx, f.y, f.r, turn: f.turn, design: f.design, style: night > 0.5 ? .classic : nil, blur: f.blur, into: &out)
         }
-        for f in all where f.depth <= 0 { hang(f) }
-        defer { for f in all where f.depth > 0 { hang(f) } }
+        for f in all.sorted(by: { $0.distance > $1.distance }) where !f.near { hang(f) }
+        defer { for f in all where f.near { hang(f) } }
         // The sprite reaches below the picture, for the shadow on the wall to end softly in.
         let depth = Self.spacing * Self.garlandShape / 2, below = 0.3
         out.append(sprite(.lit, x, -half + depth * (1 + below), Self.spacing / 2, depth * (1 + below), alpha: shown("garland"), color: light, texture: "garland",

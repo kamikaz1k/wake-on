@@ -256,7 +256,7 @@ final class StoryTrimTests: XCTestCase {
                 XCTAssertEqual(ornaments.count, 4)
                 for flake in stage.flakes(page: month, t: t) {
                     XCTAssertLessThan(flake.y + flake.r, -height / 2 + 0.46, "above the globe")
-                    if flake.depth <= 0 { XCTAssertLessThan(abs(flake.x) + flake.r, 0.5) }
+                    if !flake.near { XCTAssertLessThan(abs(flake.x) + flake.r, 0.5) }
                     for o in ornaments { XCTAssertGreaterThan(hypot(flake.x - o.x, flake.y - o.y), flake.r + o.r, "clear of a photo") }
                 }
                 }

@@ -64,7 +64,13 @@ final class StoryBookTests: XCTestCase {
             for page in book.pages {
             let places = StoryStage(book: book, height: height).ornaments(of: page)
             XCTAssertEqual(places.map(\.photo), Array(page.photos.dropFirst()))
-            XCTAssertEqual(Set(places.map(\.depth)), [-1, 0, 1], "not all in one plane")
+            XCTAssertEqual(places.filter(\.near).count, 1, "not all in one plane")
+            XCTAssertEqual(places.filter(\.behind).count, 1)
+            // They are all one size, so how large each looks and how far it's blurred follow from how far it is.
+            for p in places { XCTAssertEqual(p.r * p.distance, StoryStage.ornamentSize, accuracy: 1e-9) }
+            XCTAssertTrue(places.allSatisfy { ($0.blur > 0) == ($0.near || $0.behind) }, "the two under the garland are in focus")
+            XCTAssertEqual(Set(places.map(\.r)).count, places.count, "no two look the same size")
+            XCTAssertLessThan(places.map(\.r).max()! / places.map(\.r).min()!, 1.75, "but not too different")
             for p in places {
                 XCTAssertLessThan(abs(p.x) + p.r, 0.5)
                 XCTAssertGreaterThan(hypot(p.x - StoryStage.globe.x, p.y - StoryStage.globe.y), StoryStage.globe.r * 0.9)
