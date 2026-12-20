@@ -299,7 +299,7 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
             float2 q = float2((uv.x - 0.5) * 2.2, (uv.y - 0.607) * 2.8);
             float4 g = ornament.sample(ps, float2((clamp(uv.x, 0.006, 0.994) + (in.extra.z > 0.5 ? 0.0 : 1.0)) * 0.5, uv.y), level(lodGlass));
             // The print: round, and it melts into the glass at its edge.
-            float2 k = (q - float2(0, -0.05)) / 0.86; k.x /= squeeze; float melt = smoothstep(1.0, 0.70, length(k)) * param;
+            float2 k = (q - float2(0, -0.05)) / 0.86; k.x /= squeeze; float melt = smoothstep(1.0, 0.84, length(k)) * param;
             float3 picture = tex.sample(ps, k * 0.5 + 0.5, level(lodPhoto)).rgb * in.color.a * (1 + 0.2 * in.extra.w);
             // Clear glass mirrors the room faintly all over: in a pale room that's pale, not a grey veil.
             float thin = 1 - smoothstep(0.45, 0.9, g.a);

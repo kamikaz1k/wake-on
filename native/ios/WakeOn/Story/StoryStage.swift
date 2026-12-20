@@ -427,7 +427,8 @@ struct StoryStage {
         // Now and then, for about a second, a chip or the glass catches a lamp. Rarely: each ball
         // has its own slow beat, so a page shows one at a time, or none.
         let beat = 13 + 8 * seed, phase = (t + seed * 97).truncatingRemainder(dividingBy: beat)
-        guard phase < 1.2 else { return }
+        // Not as it comes up close, on its way into the globe: there it would be a floodlight.
+        guard phase < 1.2, r < 0.15 else { return }
         let which = Self.hash(seed * 7 + ((t + seed * 97) / beat).rounded(.down)), flash = pow(sin(.pi * phase / 1.2), 2)
         let spot = which < 0.5 ? (-0.42 + 0.5 * which, 0.66) : (-0.36, -0.50)
         out.append(sprite(.glint, x + spot.0 * r, y + spot.1 * r, r * 0.42, r * 0.42, alpha: 0.75 * flash * dim * alpha, color: SIMD3(1, 0.97, 0.9), param: blur))
