@@ -7,7 +7,7 @@ struct StorySprite {
     /// In the shader's order. `ornament` and `star` are no longer drawn: crystal and the baked tree took their place.
     enum Kind: Float {
         case backdrop, inside, cutout, mound, glass, base, ornament, picture, glow, snow, heart, petal, leaf, thread, star, shadow, drift,
-             lit, shine, crystal, flake, glint, grade
+             lit, shine, crystal, flake, glint, storm, grade
     }
     /// Centre and half size.
     var place: SIMD4<Float>
@@ -166,7 +166,8 @@ struct StoryStage {
         fly(position, to: (0, 0.59 - 2.047 * 0.59 / moment.place.middle, 0.59 / moment.place.middle), t: t, shown: shown, into: &out)
         // One lens and one film for all of it: the corners fall off and a fine grain lies over
         // the globe, the garland and what hangs from it alike. The globe's own picture has neither.
-        out.append(sprite(.grade, 0, 0, 0.5, half, alpha: 1, color: SIMD3(0, 0, 0), param: Self.vignette, extra: SIMD4(Float(Self.grain), 0, 0, 0)))
+        // Winter Hills is drawn, not photographed: it has neither.
+        if book.style != .classic { out.append(sprite(.grade, 0, 0, 0.5, half, alpha: 1, color: SIMD3(0, 0, 0), param: Self.vignette, extra: SIMD4(Float(Self.grain), 0, 0, 0))) }
         return out
     }
 

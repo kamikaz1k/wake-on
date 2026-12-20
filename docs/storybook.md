@@ -54,6 +54,14 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    snow, and the globe's photo comes out and takes its place (`StoryStage.Flight`,
    `StoryWords.swap`); the globe shakes once that one is back on its thread. The cover's ornaments
    do the same (`StoryWords.swapCover`).
+   **Distances (built):** all ornaments are one size and all snowflakes another; `StoryLens` works
+   out from how far each hangs how large it looks, how blurred it is and how fast it passes.
+   **Opening (built):** the book opens in a blizzard (`StoryStorm`), there from the first frame and
+   needing no pictures. The page in view loads first (`StoryRenderer.needs`, `ready`), a warm light
+   comes up behind the snow as it does, and then a turn of wind opens the storm from the globe
+   outwards, shakes the globe, and the last flakes fall. At least 1.3 s, at most 9 s (a photo that
+   won't come from iCloud fades in later). Reduce Motion gets a short fade. `story_open` and
+   `story_clear` in the app log say how long it took and the slowest frame.
    **Which design (built):** a new book mixes all five on every page. Hold an ornament, or use
    Change the Look › Ornaments…, to change that one, its month or the whole book
    (`StoryOrnamentsView`). Mixed is offered for a month or the book. The choice is kept by

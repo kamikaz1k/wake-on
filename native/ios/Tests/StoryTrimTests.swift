@@ -204,7 +204,7 @@ final class StoryTrimTests: XCTestCase {
             green.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
             renderer.set("small-\(first.photo)", green.makeImage())
             let width = saving ? 1320 : 330, slide = max(1, (0.011 * StoryStage.spacing * Double(width)).rounded())
-            for (name, position, step) in [("still", 10.0, 0.0), ("sliding", 9.8, slide / (StoryStage.spacing * Double(width)))] {
+            for (name, position, step) in [("still", 10.0, 0.0), ("sliding", 9.8, slide * first.distance / (StoryStage.spacing * Double(width)))] {
                 var worst = 0.0
                 for frame in 0..<5 {
                     let t = 43 + Double(frame) / 60, at = position + Double(frame) * step

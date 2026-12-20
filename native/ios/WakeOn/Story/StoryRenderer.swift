@@ -9,6 +9,8 @@ final class StoryRenderer {
     private struct Picture { var texture: MTLTexture; var since: Double }
     private var pictures: [String: Picture] = [:]
     private var asked: Set<String> = []
+    /// Photos that couldn't be had, so nothing waits for them.
+    private var missing: Set<String> = []
     static let format = MTLPixelFormat.bgra8Unorm
     /// Seconds a picture takes to fade in.
     static let fade = 1.2
@@ -35,6 +37,30 @@ final class StoryRenderer {
     }
 
     func has(_ key: String) -> Bool { pictures[key] != nil }
+
+    /// How much of what a page shows is there, 0…1. 1 once the last of it has begun to fade in.
+    func ready(_ book: StoryBook, page: Int, now: Double) -> Double {
+        var since = ["garland", "ornament", "cover"].map { pictures[$0]?.since }
+        let (globe, photos) = Self.needs(book, page)
+        if book.style == .classic { since += globe.map { pictures["main-\($0)"]?.since ?? (missing.contains($0) ? 0 : nil) } }
+        else {
+            since.append(scene?.design.style == book.style ? sceneSince : nil)
+            since += globe.map { insides[$0]?.since ?? (missing.contains($0) ? 0 : nil) }
+        }
+        since += photos.map { pictures["small-\($0)"]?.since ?? (missing.contains($0) ? 0 : nil) }
+        let there = since.compactMap { $0 }
+        // The last one is nearly in by the time anyone can see it.
+        guard there.count == since.count, let last = there.max() else { return 0.95 * Double(there.count) / Double(since.count) }
+        return now - last > Self.fade * 0.35 ? 1 : 0.95
+    }
+
+    /// The photos a page shows: in its globe, and in its ornaments.
+    static func needs(_ book: StoryBook, _ page: Int) -> (globe: [String], small: [String]) {
+        if book.pages.indices.contains(page - 1) { return ([book.pages[page - 1].main], Array(book.pages[page - 1].photos.dropFirst())) }
+        let months = book.pages.map(\.main)
+        if page > 0 { return ([], months) }
+        return book.style == .classic ? (Array(months.suffix(1)), months) : (Array(book.cover.prefix(1)), Array(book.cover.dropFirst()))
+    }
 
     /// Whether a photo can be shown in the globe yet.
     func stands(_ photo: String) -> Bool { insides[photo] != nil || has("main-\(photo)") }
@@ -120,9 +146,9 @@ final class StoryRenderer {
         pictures[key] = Picture(texture: texture, since: still ? -.infinity : CACurrentMediaTime())
     }
 
-    /// Makes everything the book needs that isn't there yet, the globes first.
-    /// `progress`: 0…1.
-    func prepare(_ book: StoryBook, progress: (Double) -> Void = { _ in }) async {
+    /// Makes everything the book needs that isn't there yet: what the page in view shows, then the
+    /// globes, then the rest. `progress`: 0…1.
+    func prepare(_ book: StoryBook, page: Int = 0, progress: (Double) -> Void = { _ in }) async {
         if !has("garland") {
             let device = device, trim = await Task.detached(priority: .userInitiated) { try? StoryTrim.textures(device: device) }.value
             if trim == nil { VoiceSessionController.appLog("story_trim missing") }
@@ -130,38 +156,50 @@ final class StoryRenderer {
         }
         words(book)
         await dress(book)
+        let first = Self.needs(book, page)
+        for id in first.globe where !Task.isCancelled { await stand(id, in: book) }
+        for id in first.small where !Task.isCancelled { await hang(id) }
         let globes = book.pages.map(\.main) + (book.style == .classic ? [] : book.cover.prefix(1).filter { id in !book.pages.contains { $0.main == id } }), small = globes + book.pages.flatMap { $0.photos.dropFirst() }
         let total = Double(globes.count + small.count)
         var done = 0.0
         for id in globes where !Task.isCancelled {
-            if book.style != .classic {
-                if asked.insert("inside-\(id)").inserted {
-                    if let kit, let globe = await StoryArt.globe(id, behind: true) {
-                        let trees = kit.trees, device = device
-                        let inside = await Task.detached(priority: .userInitiated) { GlobeInside(photo: globe.behind ?? globe.photo, people: globe.people, trees: trees, device: device) }.value
-                        insides[id] = inside.map { ($0, CACurrentMediaTime()) }
-                    } else {
-                        asked.remove("inside-\(id)")
-                    }
-                }
-            } else if asked.insert("main-\(id)").inserted {
-                if let globe = await StoryArt.globe(id) {
-                    set("main-\(id)", globe.photo)
-                    set("cut-\(id)", globe.people)
-                } else {
-                    asked.remove("main-\(id)")
-                }
-            }
+            await stand(id, in: book)
             done += 1
             progress(done / total)
         }
         for id in small where !Task.isCancelled {
-            if asked.insert("small-\(id)").inserted {
-                if let image = await StoryArt.small(id) { set("small-\(id)", image) } else { asked.remove("small-\(id)") }
-            }
+            await hang(id)
             done += 1
             progress(done / total)
         }
+    }
+
+    /// Gets a photo ready to stand in the globe.
+    private func stand(_ id: String, in book: StoryBook) async {
+        if book.style != .classic {
+            if asked.insert("inside-\(id)").inserted {
+                if let kit, let globe = await StoryArt.globe(id, behind: true) {
+                    let trees = kit.trees, device = device
+                    let inside = await Task.detached(priority: .userInitiated) { GlobeInside(photo: globe.behind ?? globe.photo, people: globe.people, trees: trees, device: device) }.value
+                    insides[id] = inside.map { ($0, CACurrentMediaTime()) }
+                } else {
+                    asked.remove("inside-\(id)"); missing.insert(id)
+                }
+            }
+        } else if asked.insert("main-\(id)").inserted {
+            if let globe = await StoryArt.globe(id) {
+                set("main-\(id)", globe.photo)
+                set("cut-\(id)", globe.people)
+            } else {
+                asked.remove("main-\(id)"); missing.insert(id)
+            }
+        }
+    }
+
+    /// Gets a photo ready for an ornament.
+    private func hang(_ id: String) async {
+        guard asked.insert("small-\(id)").inserted else { return }
+        if let image = await StoryArt.small(id) { set("small-\(id)", image) } else { asked.remove("small-\(id)"); missing.insert(id) }
     }
 
     private var written: [String: String] = [:]

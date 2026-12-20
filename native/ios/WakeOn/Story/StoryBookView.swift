@@ -35,6 +35,7 @@ struct StoryBookView: View {
                     .simultaneousGesture(DragGesture(minimumDistance: 0).updating($touch) { value, touch, _ in touch = value.startLocation })
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in if let touch { hold(touch, in: proxy.size) } })
             }
+            .background(StoryStorm.sky)
             .ignoresSafeArea()
             .accessibilityElement()
             .accessibilityLabel(player.description)
@@ -62,6 +63,7 @@ struct StoryBookView: View {
             .toolbar(.hidden, for: .navigationBar)
             .statusBarHidden()
         }
+        .presentationBackground(StoryStorm.sky)
         .task {
             await player.open(book)
             #if DEBUG
@@ -119,11 +121,18 @@ final class StoryPlayer {
     @ObservationIgnored private var endSince: Double?
     @ObservationIgnored private let motion = CMMotionManager()
     @ObservationIgnored private var loading: Task<Void, Never>?
+    /// What the book opens in, until it has blown clear.
+    @ObservationIgnored private var storm: StoryStorm? = StoryStorm()
+    @ObservationIgnored private var opened = CACurrentMediaTime()
+    @ObservationIgnored private var slowest = 0.0
+    /// Nothing can be seen to swipe or tap yet.
+    private var hidden: Bool { storm?.covers == true }
     /// An ornament on its way into the globe. The book stays as it was until it gets there.
     private struct Trip { var page: Int, ornament: Int, photo: String? = nil, next: StoryBook? = nil, left: Double, arrived: Double? = nil }
     @ObservationIgnored private var trip: Trip?
     var flying: Bool { trip != nil }
     private(set) var page = 0
+    private var style: GlobeStyle { book?.style ?? StoryWords.load().style }
     /// The last page is out in the snow, whatever the globe stands on.
     var atEnd: Bool { book.map { page == $0.count - 1 } ?? false }
 
@@ -140,7 +149,7 @@ final class StoryPlayer {
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "-story-page"), i + 1 < args.count, let n = Int(args[i + 1]) { page = min(max(n, 0), book.count - 1); position = Double(page) }
         #endif
-        await renderer?.prepare(book)
+        await renderer?.prepare(book, page: page)
     }
 
     /// Sends an ornament of this page to the globe; `change` then says what the book becomes.
@@ -156,11 +165,11 @@ final class StoryPlayer {
         }
         renderer?.words(book)
         loading?.cancel()
-        loading = Task { await renderer?.prepare(book) }
+        loading = Task { await renderer?.prepare(book, page: page) }
     }
 
     func drag(_ share: Double) {
-        guard let book else { return }
+        guard let book, !hidden else { return }
         if grabbed == nil { grabbed = position }
         let wanted = (grabbed ?? 0) - share / StoryStage.spacing, end = Double(book.count - 1)
         // Gives a little past the ends.
@@ -219,19 +228,41 @@ final class StoryPlayer {
 
     /// The page in view, and which of its ornaments is there.
     func ornament(at point: CGPoint, in size: CGSize) -> (page: Int, ornament: Int)? {
-        guard let book, size.width > 0 else { return nil }
+        guard let book, size.width > 0, !hidden else { return nil }
         let hit = StoryStage(book: book, height: size.height / size.width)
             .ornament(at: (point.x / size.width - 0.5, (point.y - size.height / 2) / size.width), position: position)
         VoiceSessionController.appLog(String(format: "story_tap page=%.2f x=%.2f y=%.2f ornament=%d", position, point.x / size.width, point.y / size.width, hit?.ornament ?? -1))
         return hit
     }
 
+    /// The storm the book opens in, if there's any left.
+    private func weather(_ dt: Double, now: Double, height: Double, still: Bool) -> [StoryDraw] {
+        guard var storm else { return [] }
+        let hid = storm.covers
+        // The first steps fill the air.
+        storm.step(dt, ready: book.map { renderer?.ready($0, page: page, now: now) ?? 0 } ?? 0, height: height, still: still)
+        slowest = max(slowest, dt)
+        if hid, !storm.covers {
+            // The same wind shakes the globe.
+            stir = 1
+            renderer?.shake(after: 0.25)
+            VoiceSessionController.appLog("story_open page=\(page) ms=\(Int((now - opened) * 1000)) slowest_frame_ms=\(Int(slowest * 1000))")
+            slowest = 0
+        }
+        self.storm = storm.over ? nil : storm
+        if storm.over { VoiceSessionController.appLog("story_clear slowest_frame_ms=\(Int(slowest * 1000))") }
+        return storm.over ? [] : storm.draws(height: height, style: style, still: still)
+    }
+
     /// `still` (Reduce Motion): nothing falls or sways, and pages change at once.
     func draw(to pass: MTLRenderPassDescriptor, now: Double, height: Double, still: Bool) -> MTLCommandBuffer? {
-        let flight = flight(now)
-        guard let book, let renderer else { return nil }
-        let dt = min(max(now - (last ?? now), 0), 0.1), before = position
-        last = still ? 0 : now
+        guard let renderer else { return nil }
+        let flight = flight(now), gap = last.map { now - $0 } ?? 0
+        let dt = min(max(gap, 0), 0.1), before = position
+        last = now
+        let cover = weather(dt, now: now, height: height, still: still)
+        // Until the storm is about to clear, there's only the storm.
+        guard let book, !hidden || renderer.ready(book, page: page, now: now) > 0.9 else { return renderer.encode(cover, to: pass, height: height) }
         if grabbed != nil || still {
             if still, grabbed == nil { position = Double(page) }
         } else if book.style == .classic {
@@ -250,7 +281,7 @@ final class StoryPlayer {
         if grabbed != nil, dt > 0 { speed = min(max((position - before) / dt, -3), 3) }
         let stage = StoryStage(book: book, height: height, flight: still ? nil : flight)
         let draws = stage.draws(at: position, t: still ? 0 : now.truncatingRemainder(dividingBy: 10_000), stir: still ? 0 : stir,
-                                sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) }
+                                sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) } + cover
         return renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, still ? 0 : dt, now, nil) })
     }
 }
@@ -266,7 +297,9 @@ private struct StoryMetalView: UIViewRepresentable {
         let view = MTKView(frame: .zero, device: player.renderer?.device)
         view.colorPixelFormat = StoryRenderer.format
         view.preferredFramesPerSecond = 60
-        view.backgroundColor = UIColor(red: 0.03, green: 0.06, blue: 0.17, alpha: 1)
+        // Clear until the storm is drawn, so what's behind it shows and not black.
+        view.isOpaque = false
+        view.backgroundColor = .clear
         view.delegate = context.coordinator
         return view
     }

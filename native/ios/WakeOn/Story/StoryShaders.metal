@@ -410,7 +410,26 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
         float wide = max(0.476 * param, 0.02), round = smoothstep(wide, wide * 0.8, sqrt(r2)) * 0.012 / (wide * wide);
         c = float4(in.color.rgb * mix(star, min(round, 1.0), saturate(param * 4)), 0); break;
     }
-    case 22: { // the lens and the film, over everything: darker corners (`param`), a still grain (`extra.x`)
+    case 22: { // the blizzard the book opens in; `param`: seconds it has been blowing clear
+        float t = in.extra.x, gone = param; float2 q = in.world - in.clip.xy;
+        // Blown clear, it turns round the globe as it goes, the middle first.
+        float far = length(q), turn = 1.5 * (1 - exp(-gone * 1.1)) * exp(-far * 0.9), cs = cos(turn), sn = sin(turn);
+        float2 w = float2(q.x * cs - q.y * sn, q.x * sn + q.y * cs) / (1 + 0.5 * gone);
+        // Banks of snow in the wind, and finer ones that go faster before them.
+        float2 wind = t * float2(0.75, -0.40);
+        float warp = noise(w * 2.1 + 0.6 * wind), bank = 0.55 * noise(w * 2.6 + wind + 1.4 * warp) + 0.28 * noise(w * 6.1 + 1.9 * wind - warp) + 0.17 * noise(w * 13.0 + 3.3 * wind);
+        float2 along = float2(0.88 * w.x - 0.47 * w.y, 0.47 * w.x + 0.88 * w.y);
+        float drift = noise(along * float2(3.0, 26.0) + float2(4.6 * t, 0.7 * t)) * noise(along * float2(1.7, 8.0) + float2(2.7 * t, 3.1));
+        float3 col = in.color.rgb * (0.62 + 0.62 * bank + 0.16 * saturate(in.world.y / in.extra.y)) + 0.20 * drift;
+        // What waits behind it shines through, where the banks are thin.
+        col += float3(1.0, 0.70, 0.38) * in.extra.z * (0.26 * exp(-far * far * 7) * (1.25 - 0.7 * bank) + 0.06 * exp(-far * far * 1.6));
+        // It opens from the globe outwards, with the edge the banks give it.
+        float open = 1.0 * gone * gone / (0.6 + gone) - 0.42, edge = far + 0.75 * (bank - 0.5) + 0.10 * (drift - 0.25);
+        float cover = gone > 0 ? smoothstep(open - 0.18, open + 0.34, edge) : 1;
+        col += (hash2(in.position.xy) - 0.5) / 255;
+        c = float4(min(col, 1.0), 1) * cover; break;
+    }
+    case 23: { // the lens and the film, over everything: darker corners (`param`), a still grain (`extra.x`)
         float2 q = p * 0.5; float dark = param * smoothstep(0.08, 0.75, dot(q, q));
         // Two sizes of it. It lightens by adding and darkens by covering, as that's all a sprite can do.
         float2 at = floor(in.position.xy); float n = hash2(at) + hash2(floor(at * 0.5) + 37.0) - 1;
