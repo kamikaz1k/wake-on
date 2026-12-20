@@ -290,12 +290,14 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
             float4 w = cutPhoto.sample(ps, uv);
             float3 picture = float3(tex.sample(ps, w.xy).r, tex.sample(ps, (w.xy + w.zw) / 2).g, tex.sample(ps, w.zw).b);
             float3 pearl = mix(float3(0.78, 0.80, 0.86), float3(0.55, 0.58, 0.66), saturate(length(w.xy - 0.5) * 2));
-            picture = mix(pearl, picture, param) * g.from.a * (1 + 0.25 * in.extra.w);
+            // Dimmer through the steep facets, as a ball is towards its edge.
+            picture = mix(pearl, picture, param) * g.from.a * (0.72 + 0.28 * g.normal.z) * (1 + 0.25 * in.extra.w);
             float3 glints = g.fresnel * g.mirrored + g.edge * 0.30 * (0.35 + 0.65 * saturate(0.3 - g.normal.x * 0.6 + g.normal.y * 0.7));
-            float3 glass = through(rooms, g.from, q, roll, turn, row) + glints;
-            // Over the photo the room is only a sheen, so a face stays a face.
+            float3 glass = 0.04 + 1.3 * through(rooms, g.from, q, roll, turn, row) + glints;
+            // Over the photo the room is only a sheen, least in the window, so a face stays a face.
+            float3 sheen = min(3 * g.fresnel * g.mirrored + g.edge * 0.25, mix(0.34, 0.12, smoothstep(0.9, 0.99, g.normal.z)));
             float inside = step(max(abs(q.x), abs(q.y)), 0.985);
-            float4 ball = mix(clearGlass(glass, 0.72, g.cover), float4(min(picture + min(glints, 0.2), 1.0), 1) * g.cover, photoHere) * inside;
+            float4 ball = mix(clearGlass(glass, 0.72, g.cover), float4(min(picture + sheen, 1.0), 1) * g.cover, photoHere) * inside;
             c = ball + c * (1 - ball.a);
         }
         c.rgb *= in.color.rgb; break;

@@ -4,6 +4,7 @@ import simd
 /// One thing to draw. Matches `StorySprite` in StoryShaders.metal. Lengths are in screen widths,
 /// from the middle of the screen, y down.
 struct StorySprite {
+    /// In the shader's order. `ornament` and `star` are no longer drawn: crystal and the baked tree took their place.
     enum Kind: Float {
         case backdrop, inside, cutout, mound, glass, base, ornament, picture, glow, snow, heart, petal, leaf, thread, star, shadow, drift,
              lit, shine, crystal, flake, glint
@@ -219,13 +220,15 @@ struct StoryStage {
     /// letter appears.
     private func ending(_ x: Double, t: Double, since: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
         let scene = Self.scene, w = scene.wide / 2, h = scene.tall / 2
+        // On a short screen the picture sits lower, so the star clears the garland.
+        let down = (h - half) * 0.4
         // Winter Hills slides to it, so its sides are soft.
         let soft = book.style == .classic ? Float(1 - 0.5 / w) : 0
-        out.append(sprite(.lit, x, 0, w, h, alpha: shown("scene"), color: SIMD3(1, 1, 1), texture: "scene", extra: SIMD4(soft, 0, 0, 0)))
+        out.append(sprite(.lit, x, down, w, h, alpha: shown("scene"), color: SIMD3(1, 1, 1), texture: "scene", extra: SIMD4(soft, 0, 0, 0)))
         // A line of light climbs the tree; the snow glows with as much of it as is on.
         let on = Self.ease((since - 0.4) / 3), foot = scene.foot / h
         func twinkle(_ i: Double) -> Float { Float(0.86 + 0.14 * sin(t * (0.9 + 0.37 * i) + i * 2.1)) }
-        var lights = sprite(.shine, x, 0, w, h, alpha: shown("scene-lights"), color: Self.rgb(0xFFBE70), texture: "scene-lights",
+        var lights = sprite(.shine, x, down, w, h, alpha: shown("scene-lights"), color: Self.rgb(0xFFBE70), texture: "scene-lights",
                             param: foot + 0.06 - on * (foot + 0.70), extra: SIMD4(twinkle(0), twinkle(1), twinkle(2), soft))
         lights.sprite.color.w = Float(on)
         lights.sprite.clip.x = Float(foot)
@@ -233,19 +236,19 @@ struct StoryStage {
         let night = GlobeStyle.classic
         for (i, (page, hook)) in zip(book.pages, Self.treeSpots).enumerated() {
             let r = 0.058, swing = 0.03 * sin(t * 0.8 + hook.0 * 20), length = 0.012 + r * 1.3
-            let (px, py) = (x + hook.0 - sin(swing) * length, hook.1 + cos(swing) * length)
-            thread(from: (x + hook.0, hook.1), to: (px, py - r * 1.2), into: &out)
+            let (px, py) = (x + hook.0 - sin(swing) * length, down + hook.1 + cos(swing) * length)
+            thread(from: (x + hook.0, down + hook.1), to: (px, py - r * 1.2), into: &out)
             bauble(page.main, px, py, r, swing: swing, t: t + Double(i) * 7, shown: shown, into: &out, style: night, lit: on)
         }
         for (i, hook) in Self.treeFlakes.enumerated() {
             let n = Double(i) + 90, swing = 0.05 * sin(t * 0.9 + n), r = 0.04
-            thread(from: (x + hook.0, hook.1), to: (x + hook.0 - sin(swing) * 0.02, hook.1 + 0.02), into: &out)
-            flake(x + hook.0 - sin(swing) * (0.02 + r), hook.1 + cos(swing) * (0.02 + r), r, swing: swing, turn: 0.95 * sin(t * 0.4 + n * 1.7), design: i % 4, style: night, into: &out)
+            thread(from: (x + hook.0, down + hook.1), to: (x + hook.0 - sin(swing) * 0.02, down + hook.1 + 0.02), into: &out)
+            flake(x + hook.0 - sin(swing) * (0.02 + r), down + hook.1 + cos(swing) * (0.02 + r), r, swing: swing, turn: 0.95 * sin(t * 0.4 + n * 1.7), design: i % 4, style: night, into: &out)
         }
         let starOn = Self.ease((since - 3.2) / 1)
-        out.append(sprite(.shine, x, 0, w, h, alpha: shown("scene-star") * starOn, color: Self.rgb(0xFFE2B0), texture: "scene-star", param: -2,
+        out.append(sprite(.shine, x, down, w, h, alpha: shown("scene-star") * starOn, color: Self.rgb(0xFFE2B0), texture: "scene-star", param: -2,
                           extra: SIMD4(Float(0.9 + 0.1 * sin(t * 1.3)), 0, 0, soft)))
-        out.append(sprite(.glint, x + scene.star.x, scene.star.y, 0.16, 0.16, alpha: starOn * (0.55 + 0.25 * sin(t * 1.7)), color: Self.rgb(0xFFF0D0)))
+        out.append(sprite(.glint, x + scene.star.x, down + scene.star.y, 0.16, 0.16, alpha: starOn * (0.55 + 0.25 * sin(t * 1.7)), color: Self.rgb(0xFFF0D0)))
         text("letter", x, shown: shown, into: &out, alpha: Self.ease((since - 4) / 2), pale: true)
     }
 

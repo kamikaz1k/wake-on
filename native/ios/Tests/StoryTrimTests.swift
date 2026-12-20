@@ -138,7 +138,7 @@ final class StoryTrimTests: XCTestCase {
     func testTheTreeLightsUp() async throws {
         let (renderer, book, globe) = try await ready(.classic), last = Double(book.count - 1)
         var shots: [Double: (pixels: [UInt8], width: Int, height: Int)] = [:]
-        for since in [0, 1.6, 3.6, 4.6, 9] { shots[since] = try draw(renderer, book, globe, at: last, sinceEnd: since, keep: "tree-\(since)") }
+        for since in [0, 1.6, 2.6, 3.6, 4.6, 9] { shots[since] = try draw(renderer, book, globe, at: last, sinceEnd: since, keep: "tree-\(since)") }
         _ = try draw(renderer, book, globe, at: last, sinceEnd: 9, height: 16.0 / 9, keep: "tree-film")
         func light(_ since: Double, _ y: ClosedRange<Double>) -> Double { let m = mean(shots[since]!, x: -0.2...0.2, y: y); return m.x + m.y + m.z }
         let low = 0.15...0.40, high = -0.45...(-0.20), star = (StoryStage.scene.star.y - 0.04)...(StoryStage.scene.star.y + 0.04)
@@ -157,7 +157,8 @@ final class StoryTrimTests: XCTestCase {
             }
             return count
         }
-        XCTAssertGreaterThan(brightest(9), brightest(3.6) + 150, "the letter can be read")
+        let width = shots[9]!.width
+        XCTAssertGreaterThan(brightest(9), brightest(3.6) + width * width / 6000, "the letter can be read")
     }
 
     /// Snowflakes hang clear of the photos you can tap, above the globe, and so do the tree's.

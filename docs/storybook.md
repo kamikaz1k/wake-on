@@ -41,7 +41,7 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    detail follows what the GPU manages (`story_globe` in the app log). The monthly weather is only
    in Winter Hills.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
-   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (2.1 MB), and loaded by
+   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (2.0 MB), and loaded by
    `StoryTrim`. The same ones are used in every style, Winter Hills included.
    - *Garland and tree* are modelled needle by needle and path-traced in Blender (through Baku).
      Their fairy lights are separate pictures, every third bulb in its own colour channel, added
