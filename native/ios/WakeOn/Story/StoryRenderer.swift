@@ -211,6 +211,27 @@ final class StoryRenderer {
         return buffer
     }
 
+    /// One of the book's photos in a design, by itself on clear, to choose it by. Nil until both are ready.
+    func sample(_ photo: String, in design: OrnamentDesign, of book: StoryBook, side: Int) async -> CGImage? {
+        guard has("ornament"), has("small-\(photo)") else { return nil }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.format, width: side, height: side, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        guard let target = device.makeTexture(descriptor: d), let canvas = StoryArt.canvas(side, side), let data = canvas.data else { return nil }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+        pass.colorAttachments[0].storeAction = .store
+        guard let commands = encode(StoryStage(book: book, height: 1).sample(photo, in: design, t: 2), to: pass, height: 1) else { return nil }
+        await withCheckedContinuation { done in
+            commands.addCompletedHandler { _ in done.resume() }
+            commands.commit()
+        }
+        guard commands.status == .completed else { return nil }
+        target.getBytes(data, bytesPerRow: canvas.bytesPerRow, from: MTLRegionMake2D(0, 0, side, side), mipmapLevel: 0)
+        return canvas.makeImage()
+    }
+
     /// Clear, for sprites without a picture.
     private lazy var blank: MTLTexture? = {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.format, width: 1, height: 1, mipmapped: false)

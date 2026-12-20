@@ -11,6 +11,21 @@ struct StoryPage: Equatable {
     var name: String { Calendar.current.monthSymbols[month - 1] }
 }
 
+/// What a photo hangs in. Numbers 1 to 5 of the gallery of designs (scripts/trim/options).
+enum OrnamentDesign: String, Codable, CaseIterable, Identifiable {
+    case glass, crystal, medallion, jewelled, silvered
+    var id: Self { self }
+    var name: String {
+        switch self {
+        case .glass: "Clear Glass"
+        case .crystal: "Cut Crystal"
+        case .medallion: "Medallion"
+        case .jewelled: "Jewelled Frame"
+        case .silvered: "Silvered Glass"
+        }
+    }
+}
+
 /// The finished book: a cover, a page for every month with photos, and a lit tree with a letter.
 struct StoryBook: Equatable {
     var title: String
@@ -21,6 +36,8 @@ struct StoryBook: Equatable {
     /// The cover's photos: the one in its globe, then up to four that hang from the garland.
     var cover: [String]
     var style: GlobeStyle
+    /// What each photo hangs in, and what it would if the user hadn't chosen.
+    private(set) var designs: [String: OrnamentDesign] = [:], mixed: [String: OrnamentDesign] = [:]
     /// Cover, months, ending.
     var count: Int { pages.count + 2 }
 
@@ -30,10 +47,15 @@ struct StoryBook: Equatable {
         letter = words.letter
         style = words.style
         year = Calendar.current.component(.year, from: months.last?.start ?? Date())
+        var mixed: [String: OrnamentDesign] = [:]
         pages = months.compactMap { month in
             // Best first; what the user put in the globe comes before that.
             let best = month.candidates.prefix(StoryPicker.perMonth).map(\.id)
             guard let first = best.first else { return nil }
+            // All five on every page. It goes by the photo and not by its place, so one that comes
+            // out of the globe doesn't change what the others hang in.
+            let kinds = OrnamentDesign.allCases
+            for (i, id) in best.enumerated() { mixed[id] = kinds[(i + Calendar.current.component(.month, from: month.start)) % kinds.count] }
             let key = StoryWords.key(month.start)
             let main = words.mains[key].flatMap { best.contains($0) ? $0 : nil } ?? first
             let number = Calendar.current.component(.month, from: month.start)
@@ -45,6 +67,16 @@ struct StoryBook: Equatable {
         let some = pages.enumerated().filter { [every = max(pages.count / 4, 1)] in $0.offset % every == 0 }.map(\.element.main)
         let known = Set(pages.flatMap(\.photos))
         cover = !words.cover.isEmpty && known.isSuperset(of: words.cover) ? words.cover : (pages.last.map { [$0.main] } ?? []) + some.prefix(4)
+        self.mixed = mixed
+        designs = mixed.reduce(into: [:]) { $0[$1.key] = words.ornaments[$1.key] ?? words.allOrnaments ?? $1.value }
+    }
+
+    func design(_ photo: String) -> OrnamentDesign { designs[photo] ?? .glass }
+
+    /// The photos that hang on a page: the one in its globe too, as it may come out. On the last
+    /// page, every month's.
+    func hung(on page: Int) -> [String] {
+        page == 0 ? (style == .classic ? pages.map(\.main) : cover) : page == count - 1 ? pages.map(\.main) : pages[page - 1].photos
     }
 }
 
@@ -62,6 +94,9 @@ struct StoryWords: Codable, Equatable {
     /// The cover's photos after swapping one into its globe; empty until then.
     var cover: [String] = []
     var style = GlobeStyle.ormolu
+    /// What some photos hang in, by photo, and what the rest do; nil is a mix.
+    var ornaments: [String: OrnamentDesign] = [:]
+    var allOrnaments: OrnamentDesign?
 
     static let lines = [
         "The year began quietly, with you beside me.",
@@ -94,6 +129,17 @@ struct StoryWords: Codable, Equatable {
         cover.swapAt(0, ornament + 1)
     }
 
+    /// Hangs these photos in a design; nil is a mix.
+    mutating func hang(_ photos: [String], in design: OrnamentDesign?, book: StoryBook) {
+        for photo in photos { ornaments[photo] = design ?? book.mixed[photo] }
+    }
+
+    /// The whole book, whatever was chosen for some before.
+    mutating func hangAll(in design: OrnamentDesign?) {
+        ornaments = [:]
+        allOrnaments = design
+    }
+
     static func key(_ month: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month], from: month)
         return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
@@ -111,6 +157,8 @@ struct StoryWords: Codable, Equatable {
         mains = try c.decodeIfPresent([String: String].self, forKey: .mains) ?? mains
         orders = try c.decodeIfPresent([String: [String]].self, forKey: .orders) ?? orders
         cover = try c.decodeIfPresent([String].self, forKey: .cover) ?? cover
+        ornaments = (try? c.decodeIfPresent([String: OrnamentDesign].self, forKey: .ornaments)) ?? ornaments
+        allOrnaments = try? c.decodeIfPresent(OrnamentDesign.self, forKey: .allOrnaments)
         style = (try? c.decodeIfPresent(GlobeStyle.self, forKey: .style)) ?? style
     }
 

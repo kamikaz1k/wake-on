@@ -139,6 +139,13 @@ struct StoryStage {
         return out
     }
 
+    /// One ornament by itself, filling a square, to choose it by.
+    func sample(_ photo: String, in design: OrnamentDesign, t: Double) -> [StoryDraw] {
+        var out: [StoryDraw] = []
+        bauble(photo, 0, 0.09, 0.30, t: t, shown: { _ in 1 }, into: &out, design: design)
+        return out
+    }
+
     /// The page whose photos hang from the garland; the cover hangs four of the year's.
     private func trimmings(_ index: Int) -> StoryPage? {
         // The classic cover has its months going round the globe instead.
@@ -422,7 +429,8 @@ struct StoryStage {
     /// little on its thread, slowly; what it looks like is seeded by the photo, never by where
     /// it is, so nothing changes from frame to frame.
     private func bauble(_ photo: String, _ x: Double, _ y: Double, _ r: Double, t: Double, shown: (String) -> Double,
-                        into out: inout [StoryDraw], dim: Double = 1, style: GlobeStyle? = nil, lit: Double = 0, blur: Double = 0, alpha: Double = 1) {
+                        into out: inout [StoryDraw], dim: Double = 1, style: GlobeStyle? = nil, lit: Double = 0, blur: Double = 0, alpha: Double = 1, design: OrnamentDesign? = nil) {
+        let design = design ?? book.design(photo)
         let key = "small-\(photo)", style = style ?? book.style
         let seed = Self.hash(Double(photo.utf8.reduce(0) { ($0 * 31 + Int($1)) % 9973 }))
         // The picture is taller than the ball, by its neck and ring; a little larger still, since
