@@ -189,6 +189,31 @@ static float4 clearGlass(float3 col, float least, float cover) {
     return float4(col * a, a) * cover;
 }
 
+/// The light a round brilliant sends back, `s` from its middle in its own radii. `n`: which stone.
+/// The cut as it is: an eight-sided table, a star of small triangles round it, eight kites, and
+/// the girdle's facets between their points; through the table, the arrows of the facets below.
+/// Each sends back its own piece of the room, so neighbours are bright and dark, and change as
+/// the stone turns. `fine`: how much of a facet can be seen, 0…1; too small to see, they're their mean.
+static float3 brilliant(texture2d<float> rooms, float2 s, float n, float roll, float turn, float row, float fine) {
+    float r = length(s), eighth = atan2(s.y, s.x) / 6.28319 * 8 + 1.7 * n, sector = floor(eighth), t = fract(eighth) - 0.5, side = step(0.0, t);
+    float table = 0.52 * 0.924 / cos(t * 0.7854), star = table + 0.20 * (1 - 2 * abs(t)), girdle = 1.0 - 0.30 * (1 - 2 * abs(t));
+    float kind, part, gap;   // which facet, and how far to the nearest edge of one
+    if (r < table) {
+        float arrow = 0.16 * smoothstep(0.0, 0.5, r / table) + 0.05;
+        kind = abs(t) < arrow ? 0 : 1; part = sector + 0.5 * side * kind; gap = min(table - r, abs(abs(t) - arrow) * r * 0.785);
+    } else if (r < min(star, girdle)) { kind = 2; part = sector; gap = min(r - table, star - r); }
+    else if (r > girdle) { kind = 4; part = sector + 0.5 * side; gap = min(r - girdle, abs(t) * r * 0.785); }
+    else { kind = 3; part = sector + side; gap = min(abs(r - star), abs(r - girdle)); }
+    part = fmod(part + 64, 8.0);
+    float h = hash1(part * 5.3 + kind * 19.3 + n * 7.1), way = (part + 0.5 - 1.7 * n) / 8 * 6.28319, steep = kind < 2 ? 1.0 : kind == 2 ? 0.45 : kind == 3 ? 0.7 : 1.0;
+    float2 out = float2(cos(way), sin(way)); float3 d = float3(steep * out + 0.5 * (h - 0.5), 0.6 + 0.5 * h), c;
+    for (int k = 0; k < 3; k++) c[k] = min(roomLight(rooms, turned(d + float3((k - 1) * 0.10 * out, 0), roll, 3 * turn + 0.4 * n), row)[k], 1.5);
+    c = mix(float3(dot(c, float3(0.3, 0.5, 0.2))), c, 0.7);
+    float whole = kind == 0 ? 0.28 : kind == 1 ? 0.95 : kind == 2 ? 0.9 : kind == 3 ? 0.75 : 0.5;
+    c = whole * (0.30 + 0.35 * h + 0.65 * c) + 0.05 + 0.22 * smoothstep(0.035, 0.0, gap);
+    return mix(float3(0.62, 0.64, 0.67) * (1.12 - 0.4 * smoothstep(0.6, 1.0, r)), c, fine);
+}
+
 fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> cut [[texture(1)]],
                               texture2d<float> ornament [[texture(2)]], texture2d<float> rooms [[texture(3)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_zero);
@@ -339,6 +364,13 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
                 float3 silver = (0.16 * light + min(mirrored, 2.0) * float3(0.96, 0.95, 0.91) * (0.75 + 0.25 * nz)) * (1 - 0.55 * spots) * in.color.a;
                 silver += light * 0.35 * pow(saturate(1 - nz), 3.0);   // the rim catches the whole room
                 g += (1 - g.a) * float4(min(silver, 1.0), 1) * ball;
+            }
+            if (design == 3 && blur < 0.2) {   // well out of focus the baked ones make the better discs
+                // Its thirty-one stones, where scripts/trim/ornaments.js set them.
+                float each = 6.28319 / 31, round = atan2(-q.y, q.x) / each, n = rint(round), way = n * each;
+                float2 from = (float2(q.x, -q.y) - 0.872 * float2(cos(way), sin(way))) / 0.0875;
+                float soft = fwidth(uv0.y) * 2.8 / 0.0875, edge = (1 - smoothstep(0.97 - max(soft, 0.04), 0.97, length(from))) * (1 - smoothstep(0.02, 0.2, blur));
+                if (edge > 0) g.rgb = mix(g.rgb, min(brilliant(rooms, from, n, in.look.x, turn, row, smoothstep(0.30, 0.10, soft) * 0.75 + 0.25) * (0.35 + 0.65 * light) * in.color.a, 1.0) * g.a, edge);
             }
             if (design == 3) g.rgb *= 1 - 0.6 * smoothstep(0.25, 0.5, l.r);   // the dome over the photo mirrors little
             // Lit by the tree it hangs in: warm from below and behind.
