@@ -46,6 +46,7 @@
 				<string>07EF153AD0FC02107B27D914</string>
 				<string>F80EDBF5F44C52940D65486C</string>
 				<string>5AE3583AC7E72EC254EBD94C</string>
+				<string>57CF406901D66B0BCCDCF39B</string>
 			</array>
 			<key>isa</key>
 			<string>PBXResourcesBuildPhase</string>
@@ -159,6 +160,13 @@
 			<string>WakeOn/LobbyServer.swift</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
+		</dict>
+		<key>0AED09D7A236182E3A807CA7</key>
+		<dict>
+			<key>fileRef</key>
+			<string>B84A6E53FE38816D2DF8A3CE</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>0B2B63CD30D0D4CC192066A5</key>
 		<dict>
@@ -1505,6 +1513,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>54FBFA2BA5AB99412738E51C</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryTrim.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>5573545089CC3AD4A52EBCEF</key>
 		<dict>
 			<key>fileRef</key>
@@ -1569,6 +1588,13 @@
 			<string>Tests/WakeBridgeTests.swift</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
+		</dict>
+		<key>57CF406901D66B0BCCDCF39B</key>
+		<dict>
+			<key>fileRef</key>
+			<string>F999A8AF2A7868583848049C</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
 		</dict>
 		<key>57F933407AB9E14D17A65BCD</key>
 		<dict>
@@ -2153,6 +2179,7 @@
 				<string>72F0031FEAA06736A9B24FF8</string>
 				<string>E74EC0462B4BDBA47A11F00C</string>
 				<string>F63F8367C6398439052AEC85</string>
+				<string>0AED09D7A236182E3A807CA7</string>
 				<string>63CDF3A8F36B21C7BD7B9408</string>
 				<string>D20988A742E8A10B39F7CB23</string>
 				<string>5D951E7614C0C6E073261858</string>
@@ -3555,6 +3582,17 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>B84A6E53FE38816D2DF8A3CE</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>Tests/StoryTrimTests.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>B8E4B87623732E8BA3BF0D54</key>
 		<dict>
 			<key>buildActionMask</key>
@@ -3684,6 +3722,7 @@
 				<string>107DBD564D843AA202C0D4D4</string>
 				<string>6F18B041784D58E1A6B228DE</string>
 				<string>427E2B07339E51885FA1F570</string>
+				<string>D2B078C8EAD8D15AE0F7CCBE</string>
 				<string>ED99ADF2A0D125BFE54A32EF</string>
 				<string>97796C09FF158D513ADA61DF</string>
 				<string>89FB9E4EFB6B662965380300</string>
@@ -4053,6 +4092,13 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>D2B078C8EAD8D15AE0F7CCBE</key>
+		<dict>
+			<key>fileRef</key>
+			<string>54FBFA2BA5AB99412738E51C</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>D3B1EEC07E62F64FF84D030F</key>
 		<dict>
 			<key>fileRef</key>
@@ -4290,6 +4336,7 @@
 				<string>6677A4AFA1D21BEB31CCCE1E</string>
 				<string>82778DD0335590E0FFB7FE92</string>
 				<string>08724C13F03121C0CBB68E14</string>
+				<string>54FBFA2BA5AB99412738E51C</string>
 				<string>4B50FE05833B5240EA5ED06B</string>
 				<string>3DAC6327C1B1DA5F484DBFC3</string>
 				<string>45570A7FE4BAE002DD2799F2</string>
@@ -4357,6 +4404,7 @@
 				<string>486BC70399169D10E227032C</string>
 				<string>11ABB74E3726B952DBED8DBC</string>
 				<string>816895DBDA58D5A4B989B081</string>
+				<string>B84A6E53FE38816D2DF8A3CE</string>
 				<string>2FB39F71DAD294447B28A350</string>
 				<string>D9C92472F248312173947DD4</string>
 				<string>52D89FA008323E37BA1BDF3D</string>
@@ -4387,6 +4435,7 @@
 				<string>72B2479053110E6C3DB3AFF9</string>
 				<string>482C61F11FA5F1AE1E6070CA</string>
 				<string>E24C4CD23CF47BC945203AA7</string>
+				<string>F999A8AF2A7868583848049C</string>
 				<string>FE84B97285FF2B40E137CB81</string>
 				<string>23302364766C959F3F1FECD5</string>
 				<string>8D6F34E7725B3AD5A0F6CAF0</string>
@@ -5060,6 +5109,17 @@
 			<string>sourcecode.swift</string>
 			<key>path</key>
 			<string>Tests/GoodbyeTests.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>F999A8AF2A7868583848049C</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>file</string>
+			<key>path</key>
+			<string>Resources/Globes/trim.globe</string>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>

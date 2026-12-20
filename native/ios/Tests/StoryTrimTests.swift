@@ -1,0 +1,184 @@
+import Metal
+import UIKit
+import XCTest
+@testable import WakeOn
+
+/// The book's garland, tree and crystal, drawn as whole pages. `TRIM_OUT=<folder>`
+/// (TEST_RUNNER_TRIM_OUT for xcodebuild) saves them at a phone's size; `TRIM_PHOTOS=<folder>` hangs
+/// the pictures in it instead of the drawn ones.
+@MainActor
+final class StoryTrimTests: XCTestCase {
+    private var env: [String: String] { ProcessInfo.processInfo.environment }
+    private var saving: Bool { env["TRIM_OUT"] != nil }
+    private static let phone = 2868.0 / 1320
+
+    /// Someone drawn: enough of a face to tell whether it still reads in an ornament.
+    private func portrait(_ seed: Int) -> CGImage {
+        let s: CGFloat = 384, canvas = StoryArt.canvas(Int(s), Int(s))!
+        func h(_ n: Int) -> CGFloat { CGFloat(StoryStage.hash(Double(seed * 31 + n))) }
+        func fill(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) { canvas.setFillColor(red: r, green: g, blue: b, alpha: a) }
+        func oval(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { canvas.fillEllipse(in: CGRect(x: (x - w / 2) * s, y: (y - h / 2) * s, width: w * s, height: h * s)) }
+        // Somewhere out of focus behind them.
+        let sky = CGGradient(colorsSpace: nil, colors: [UIColor(hue: h(1), saturation: 0.35, brightness: 0.85, alpha: 1).cgColor,
+                                                        UIColor(hue: h(1) + 0.08, saturation: 0.5, brightness: 0.45, alpha: 1).cgColor] as CFArray, locations: nil)!
+        canvas.drawLinearGradient(sky, start: CGPoint(x: 0, y: s), end: CGPoint(x: s * 0.3, y: 0), options: [])
+        for i in 0..<9 { fill(1, 0.95, 0.8, 0.18); oval(h(10 + i), 0.4 + 0.6 * h(20 + i), 0.12 + 0.1 * h(30 + i), 0.12 + 0.1 * h(30 + i)) }
+        let skin: [(CGFloat, CGFloat, CGFloat)] = [(0.96, 0.80, 0.69), (0.87, 0.67, 0.53), (0.62, 0.44, 0.33), (0.99, 0.86, 0.76)]
+        let hair: [(CGFloat, CGFloat, CGFloat)] = [(0.12, 0.09, 0.08), (0.35, 0.22, 0.12), (0.75, 0.6, 0.35), (0.5, 0.5, 0.52)]
+        func person(_ x: CGFloat, _ y: CGFloat, _ k: CGFloat, _ n: Int) {
+            let (r, g, b) = skin[(seed + n) % 4], (hr, hg, hb) = hair[(seed / 2 + n) % 4]
+            fill(h(40 + n) * 0.7 + 0.15, h(41 + n) * 0.6 + 0.15, h(42 + n) * 0.7 + 0.2); oval(x, y - 0.50 * k, 0.72 * k, 0.60 * k)   // shoulders
+            fill(r * 0.9, g * 0.88, b * 0.86); oval(x, y - 0.22 * k, 0.14 * k, 0.2 * k)                                             // neck
+            fill(hr, hg, hb); oval(x, y + 0.04 * k, 0.40 * k, 0.48 * k)                                                             // hair
+            if (seed + n) % 2 == 0 { oval(x, y - 0.12 * k, 0.46 * k, 0.5 * k) }
+            fill(r, g, b); oval(x, y - 0.02 * k, 0.31 * k, 0.40 * k)                                                                // face
+            fill(r * 0.93, g * 0.86, b * 0.84); oval(x - 0.085 * k, y - 0.07 * k, 0.07 * k, 0.05 * k); oval(x + 0.085 * k, y - 0.07 * k, 0.07 * k, 0.05 * k)
+            fill(hr, hg, hb); oval(x, y + 0.15 * k, 0.33 * k, 0.16 * k)                                                             // fringe
+            fill(1, 1, 1); oval(x - 0.07 * k, y + 0.01 * k, 0.07 * k, 0.035 * k); oval(x + 0.07 * k, y + 0.01 * k, 0.07 * k, 0.035 * k)
+            fill(0.15, 0.1, 0.08); oval(x - 0.07 * k, y + 0.01 * k, 0.034 * k, 0.034 * k); oval(x + 0.07 * k, y + 0.01 * k, 0.034 * k, 0.034 * k)
+            fill(hr, hg, hb); oval(x - 0.07 * k, y + 0.055 * k, 0.09 * k, 0.014 * k); oval(x + 0.07 * k, y + 0.055 * k, 0.09 * k, 0.014 * k)
+            fill(r * 0.86, g * 0.78, b * 0.74); oval(x, y - 0.055 * k, 0.04 * k, 0.03 * k)                                          // nose
+            fill(0.72, 0.25, 0.27); oval(x, y - 0.115 * k, 0.12 * k, 0.045 * k)
+            fill(r, g, b); oval(x, y - 0.098 * k, 0.13 * k, 0.03 * k)                                                               // a smile
+        }
+        if seed % 3 == 2 { person(0.34, 0.50, 0.62, 0); person(0.68, 0.44, 0.5, 1) } else { person(0.5, 0.52, 0.8, 0) }
+        return canvas.makeImage()!
+    }
+
+    private func months() -> [StoryPicker.Month] {
+        StoryPicker.months(endingAt: Date()).enumerated().map { m, start in
+            StoryPicker.Month(start: start, candidates: (0..<5).map { StoryPhoto(id: "m\(m)p\($0)", date: start) }, total: 5)
+        }
+    }
+
+    /// A renderer with the book's trim and pictures hung in its ornaments.
+    private func ready(_ style: GlobeStyle) async throws -> (StoryRenderer, StoryBook, GlobeScene?) {
+        let renderer = try XCTUnwrap(StoryRenderer())
+        var words = StoryWords()
+        words.style = style
+        let book = StoryBook(months: months(), words: words)
+        await renderer.prepare(book)
+        XCTAssertTrue(renderer.has("garland") && renderer.has("scene") && renderer.has("crystal"), "trim.globe is in the app")
+        let files = env["TRIM_PHOTOS"].flatMap { folder in try? FileManager.default.contentsOfDirectory(atPath: folder).sorted().map { folder + "/" + $0 } } ?? []
+        for (n, id) in book.pages.flatMap(\.photos).enumerated() {
+            let image = files.isEmpty ? nil : UIImage(contentsOfFile: files[n % files.count])?.cgImage
+            renderer.set("small-\(id)", image ?? portrait(n))
+        }
+        return (renderer, book, renderer.filmGlobe(style))
+    }
+
+    /// Draws a moment of the book; returns its pixels (blue, green, red, alpha) and width.
+    private func draw(_ renderer: StoryRenderer, _ book: StoryBook, _ globe: GlobeScene?, at position: Double, t: Double = 43, sinceEnd: Double = -1,
+                      height: Double = StoryTrimTests.phone, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
+        let w = saving ? 1320 : 330, h = Int((Double(w) * height).rounded())
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: w, height: h, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: d)), stage = StoryStage(book: book, height: height)
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        let draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { renderer.has($0) || $0 == "globe" ? 1 : 0 }
+        let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, 1.0 / 30, 0, globe) }))
+        commands.commit()
+        commands.waitUntilCompleted()
+        XCTAssertNil(commands.error)
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        target.getBytes(&pixels, bytesPerRow: w * 4, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+        if let keep, let folder = env["TRIM_OUT"], let canvas = StoryArt.canvas(w, h), let data = canvas.data {
+            memcpy(data, pixels, pixels.count)
+            try UIImage(cgImage: XCTUnwrap(canvas.makeImage())).pngData()?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(keep + ".png"))
+        }
+        return (pixels, w, h)
+    }
+
+    /// Mean red, green, blue (0…255) of a box given in screen widths from the middle.
+    private func mean(_ shot: (pixels: [UInt8], width: Int, height: Int), x: ClosedRange<Double>, y: ClosedRange<Double>) -> SIMD3<Double> {
+        let w = Double(shot.width), mid = Double(shot.height) / 2
+        var sum = SIMD3<Double>(), n = 0.0
+        for j in Int(mid + y.lowerBound * w)..<Int(mid + y.upperBound * w) where j >= 0 && j < shot.height {
+            for i in Int((0.5 + x.lowerBound) * w)..<Int((0.5 + x.upperBound) * w) where i >= 0 && i < shot.width {
+                let p = (j * shot.width + i) * 4
+                sum += SIMD3(Double(shot.pixels[p + 2]), Double(shot.pixels[p + 1]), Double(shot.pixels[p]))
+                n += 1
+            }
+        }
+        return sum / max(n, 1)
+    }
+
+    func testEveryStyleHasItsGarlandAndCrystal() async throws {
+        for style in GlobeStyle.allCases {
+            let (renderer, book, globe) = try await ready(style), stage = StoryStage(book: book, height: Self.phone)
+            // A plain photo, to find again through the crystal's window.
+            let first = try XCTUnwrap(stage.ornaments(of: book.pages[9], t: 43).first)
+            let green = try XCTUnwrap(StoryArt.canvas(64, 64))
+            green.setFillColor(red: 0.1, green: 0.8, blue: 0.2, alpha: 1)
+            green.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+            let kept = portrait(45)
+            renderer.set("small-\(first.photo)", green.makeImage())
+            var shot = try draw(renderer, book, globe, at: 10)
+            let seen = mean(shot, x: (first.x - 0.02)...(first.x + 0.02), y: (first.y - 0.02)...(first.y + 0.02))
+            XCTAssertGreaterThan(seen.y, max(seen.x, seen.z) + 70, "\(style): the photo shows through the crystal")
+            let fir = mean(shot, x: -0.3...0.3, y: (-Self.phone / 2 + 0.13)...(-Self.phone / 2 + 0.17))
+            XCTAssertGreaterThan(fir.y, fir.z + 8, "\(style): fir across the top")
+            XCTAssertGreaterThan(fir.x + fir.y + fir.z, 60, "\(style): and it's lit")
+            guard saving else { continue }
+            renderer.set("small-\(first.photo)", kept)
+            shot = try draw(renderer, book, globe, at: 10, keep: "\(style)-page")
+            _ = try draw(renderer, book, globe, at: 10, t: 44.5, keep: "\(style)-page-later")
+            _ = try draw(renderer, book, globe, at: 9.5, keep: "\(style)-turning")
+            _ = try draw(renderer, book, globe, at: 0, keep: "\(style)-cover")
+            _ = try draw(renderer, book, globe, at: 10, height: 16.0 / 9, keep: "\(style)-page-film")
+            _ = try draw(renderer, book, globe, at: 12.4, sinceEnd: 0, keep: "\(style)-to-tree")
+            _ = try draw(renderer, book, globe, at: 13, sinceEnd: 8, keep: "\(style)-tree")
+        }
+    }
+
+    /// The tree's lights come on from the bottom up, then the star, then the letter.
+    func testTheTreeLightsUp() async throws {
+        let (renderer, book, globe) = try await ready(.classic), last = Double(book.count - 1)
+        var shots: [Double: (pixels: [UInt8], width: Int, height: Int)] = [:]
+        for since in [0, 1.6, 2.6, 3.6, 4.6, 9] { shots[since] = try draw(renderer, book, globe, at: last, sinceEnd: since, keep: "tree-\(since)") }
+        _ = try draw(renderer, book, globe, at: last, sinceEnd: 9, height: 16.0 / 9, keep: "tree-film")
+        func light(_ since: Double, _ y: ClosedRange<Double>) -> Double { let m = mean(shots[since]!, x: -0.2...0.2, y: y); return m.x + m.y + m.z }
+        let low = 0.15...0.40, high = -0.45...(-0.20), star = (StoryStage.scene.star.y - 0.04)...(StoryStage.scene.star.y + 0.04)
+        XCTAssertGreaterThan(light(1.6, low), light(0, low) + 20, "the low boughs first")
+        XCTAssertLessThan(light(1.6, high), light(0, high) + 8, "not yet the top")
+        XCTAssertGreaterThan(light(3.6, high), light(0, high) + 20, "then the top")
+        func starLight(_ since: Double) -> Double { let m = mean(shots[since]!, x: -0.04...0.04, y: star); return m.x + m.y + m.z }
+        XCTAssertGreaterThan(starLight(4.6), starLight(1.6) + 40, "then the star")
+        // The letter: pale words on the snow, there at the end and not before.
+        let words = min(0.80, (0.635 + Self.phone / 2) / 2)
+        func brightest(_ since: Double) -> Int {
+            let shot = shots[since]!, w = Double(shot.width), mid = Double(shot.height) / 2
+            var count = 0
+            for j in Int(mid + (words - 0.08) * w)..<Int(mid + (words + 0.08) * w) {
+                for i in 0..<shot.width where shot.pixels[(j * shot.width + i) * 4 + 1] > 215 { count += 1 }
+            }
+            return count
+        }
+        let width = shots[9]!.width
+        XCTAssertGreaterThan(brightest(9), brightest(3.6) + width * width / 6000, "the letter can be read")
+    }
+
+    /// Snowflakes hang clear of the photos you can tap, above the globe, and so do the tree's.
+    func testSnowflakesKeepClear() {
+        let book = StoryBook(months: months(), words: StoryWords())
+        for height in [16.0 / 9, Self.phone] {
+            let stage = StoryStage(book: book, height: height)
+            for t in stride(from: 0.0, to: 20, by: 0.7) {
+                let ornaments = stage.ornaments(of: book.pages[0], t: t)
+                XCTAssertEqual(ornaments.count, 4)
+                for flake in stage.flakes(page: 1, t: t) {
+                    XCTAssertLessThan(flake.y + flake.r, -height / 2 + 0.43, "above the globe")
+                    XCTAssertLessThan(abs(flake.x) + flake.r, 0.5)
+                    for o in ornaments { XCTAssertGreaterThan(hypot(flake.x - o.x, flake.y - o.y), flake.r + o.r, "clear of a photo") }
+                }
+            }
+        }
+        XCTAssertEqual(StoryStage.treeSpots.count, 12, "a place for every month")
+        XCTAssertGreaterThanOrEqual(StoryStage.treeFlakes.count, 2)
+        let hooks = StoryStage.treeHooks
+        for (i, a) in hooks.enumerated() { for b in hooks.dropFirst(i + 1) { XCTAssertGreaterThan(hypot(a.0 - b.0, a.1 - b.1), 0.125, "room between ornaments on the tree") } }
+    }
+}
