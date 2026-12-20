@@ -17,10 +17,11 @@ scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Me
 
 const solid = (name, c, o) => material(name, [['b', 'ShaderNodeBsdfPrincipled', {}, Object.assign({ 'Base Color': [...c, 1] }, o)], ['out', 'ShaderNodeOutputMaterial', {}, { Surface: 'b.BSDF' }]]);
 const glass = material('Blown', [['g', 'ShaderNodeBsdfGlass', {}, { IOR: 1.5, Roughness: 0, Color: [1, 1, 1, 1] }], ['out', 'ShaderNodeOutputMaterial', {}, { Surface: 'g.BSDF' }]]);
-// Cut stones, a little milky and bright of themselves, so a heap of them is white as crushed
-// glass is in a lit room, whatever this one's lamps reach.
-const chipGlass = material('Chip', [['g', 'ShaderNodeBsdfGlass', {}, { IOR: 1.62, Roughness: 0.01, Color: [1, 1, 1, 1] }], ['d', 'ShaderNodeBsdfPrincipled', {}, { 'Base Color': [0.95, 0.96, 1, 1], Roughness: 0.3, 'Emission Color': [0.93, 0.96, 1, 1], 'Emission Strength': params.glow || 0.5 }],
-  ['m', 'ShaderNodeMixShader', {}, { Fac: params.milk || 0.3, 1: 'g.BSDF', 2: 'd.BSDF' }], ['out', 'ShaderNodeOutputMaterial', {}, { Surface: 'm.Shader' }]]);
+// Cut stones of clear crystal, each with a breath of its own colour, as cut glass throws; a very
+// little milk and light of their own, so the heap isn't black where this room's lamps don't reach.
+const chipGlass = material('Chip', [['o', 'ShaderNodeObjectInfo', {}, {}], ['h', 'ShaderNodeHueSaturation', {}, { Hue: 'o.Random', Saturation: 0.3, Value: 1, Color: [0.84, 0.92, 1, 1] }],
+  ['g', 'ShaderNodeBsdfGlass', {}, { IOR: 1.62, Roughness: 0, Color: 'h.Color' }], ['d', 'ShaderNodeBsdfPrincipled', {}, { 'Base Color': [0.95, 0.96, 1, 1], Roughness: 0.3, 'Emission Color': [0.93, 0.96, 1, 1], 'Emission Strength': params.glow || 0.3 }],
+  ['m', 'ShaderNodeMixShader', {}, { Fac: params.milk || 0.13, 1: 'g.BSDF', 2: 'd.BSDF' }], ['out', 'ShaderNodeOutputMaterial', {}, { Surface: 'm.Shader' }]]);
 const metal = solid('Metal', [1, 0.72, 0.30], { Metallic: 1, Roughness: 0.2 });
 // The tag is satin, and faces us with nothing bright to mirror: it keeps a little light of its own.
 const satin = solid('Satin', [1, 0.72, 0.30], { Metallic: 1, Roughness: 0.36, 'Emission Color': [1, 0.72, 0.30, 1], 'Emission Strength': 0.07 });
@@ -53,20 +54,23 @@ const tagOb = await tag.upload('Tag', [satin]); tagOb.data.shade_smooth();
 bpy.ops.mesh.primitive_torus_add({ major_radius: 0.036, minor_radius: 0.007, major_segments: 32, minor_segments: 8, location: [0.135, -0.10, 1.335], rotation: [Math.PI / 2, 0.9, 0.3] });
 const link = bpy.context.active_object; link.name = 'Link'; link.data.shade_smooth(); link.data.materials.append(metal);
 
-/* Chips: small cut stones, heaped in the bottom, a few clinging higher up. */
+/* Chips: cut stones large enough to be seen as stones, heaped in the bottom; a few cling higher
+   up, round the rim, never over the middle, where a face is. */
 bpy.ops.mesh.primitive_ico_sphere_add({ subdivisions: 1, radius: 1, location: [0, 0, -50] });
 const stone = bpy.context.active_object; stone.name = 'Stone'; stone.data.materials.append(chipGlass); stone.hide_render = true;
 const any = () => norm([R() - 0.5, R() - 0.5, R() - 0.5]);
 let chips = 0;
 const top = (x, y) => -0.60 + 0.05 * Math.sin(3.1 * x + 1) * Math.cos(2.6 * y) + 0.03 * Math.sin(7 * x - 3 * y) + 0.13 * (x * x + y * y);
-for (let tries = 0; tries < 120000 && chips < (params.chips || 7000); tries++) {
+for (let tries = 0; tries < 120000 && chips < (params.chips || 1100); tries++) {
   const x = (R() * 2 - 1) * 0.8, y = (R() * 2 - 1) * 0.8, rho2 = x * x + y * y; if (rho2 > 0.93) continue;
   const floor = -Math.sqrt(0.94 - rho2) + 0.02, z = floor + (top(x, y) - floor) * R(); if (z <= floor || z > top(x, y)) continue;
-  place(stone.data, 'Chip' + chips++, [x, y, z], any(), any(), 0.015 + 0.013 * R());
+  place(stone.data, 'Chip' + chips++, [x, y, z], any(), any(), 0.030 + 0.034 * R() * R());
 }
-for (let i = 0; i < 70; i++) {
+for (let i = 0, clinging = 0; i < 400 && clinging < 36; i++) {
   const a = R() * 2 * Math.PI, z = -0.55 + 0.85 * R() * R(), r = Math.sqrt(1 - z * z) * 0.955;
-  place(stone.data, 'Chip' + chips++, [r * Math.cos(a), r * Math.sin(a), z], any(), any(), 0.016 + 0.012 * R());
+  if (Math.hypot(r * Math.cos(a), z + 0.05) < 0.70) continue;
+  clinging++;
+  place(stone.data, 'Chip' + chips++, [r * Math.cos(a), r * Math.sin(a), z], any(), any(), 0.022 + 0.016 * R());
 }
 
 /* A room for the glass to mirror: two tall windows to the left, one to the right, a soft ceiling. */

@@ -95,7 +95,10 @@ console.log('StoryStage: star', tree.star.map(v => v.toFixed(3)).join(', '), '\n
     const c = square(r(`i/${L.name}.png`)), g = square(r(`i/${L.name}-glow.png`)), color = Buffer.alloc(N * N * 4), glow = Buffer.alloc(N * N * 4);
     for (let i = 0; i < N * N; i++) { const a = c[i * 4 + 3], b = Math.min(g[i * 4 + 3], a);
       for (let k = 0; k < 3; k++) { color[i * 4 + k] = Math.round(c[i * 4 + k] * a / 255); glow[i * 4 + k] = Math.round(g[i * 4 + k] * b / 255); } color[i * 4 + 3] = a; glow[i * 4 + 3] = b; }
-    L.tops = Array.from({ length: 256 }, (_, k) => { const u = ((k + 0.5) / 128 - 1 - L.rect[0]) / L.rect[2]; if (u < 0 || u >= 1) return -9; const x = Math.floor(u * N);
+    // Snow comes to rest on a layer's top edge where that is level. A fir's edge is level only
+    // by chance, at a bough's tip, and a heap there hangs in the air; the star wants none. So
+    // only the lamp's cap holds it.
+    L.tops = L.name !== 'lamp' ? new Array(256).fill(-9) : Array.from({ length: 256 }, (_, k) => { const u = ((k + 0.5) / 128 - 1 - L.rect[0]) / L.rect[2]; if (u < 0 || u >= 1) return -9; const x = Math.floor(u * N);
       for (let y = 0; y < N; y++) if (color[(y * N + x) * 4 + 3] > 128) return +(L.rect[1] + L.rect[3] * (1 - y / N)).toFixed(4); return -9; });
     add(L.name, color); add(L.name + 'Glow', glow);
   }

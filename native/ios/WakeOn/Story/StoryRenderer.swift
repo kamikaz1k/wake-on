@@ -36,6 +36,9 @@ final class StoryRenderer {
 
     func has(_ key: String) -> Bool { pictures[key] != nil }
 
+    /// Whether a photo can be shown in the globe yet.
+    func stands(_ photo: String) -> Bool { insides[photo] != nil || has("main-\(photo)") }
+
     // MARK: The ornate globes
 
     private lazy var kit = GlobeKit(device: device)
@@ -48,7 +51,7 @@ final class StoryRenderer {
     /// How much of the screen's detail the live globe is drawn in, as the phone can keep up.
     private var pace = GlobePace(), lastFrame = 0.0
 
-    func shake() { scene?.shake() }
+    func shake(after wait: Double = 0) { scene?.shake(after: wait) }
     func feel(acceleration: SIMD3<Double>, turning: SIMD3<Double>) { scene?.feel(acceleration: acceleration, turning: turning) }
 
     /// A globe of its own for the film, with more snow, so the one on screen isn't disturbed.

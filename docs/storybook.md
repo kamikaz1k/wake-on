@@ -41,11 +41,20 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    leaving the trees and the lamp under a winter sky half way round, and the next photo comes out
    of it from the other side. All of it follows the page's position, so a finger can stop
    anywhere. The designs are baked from a WebGL page
-   (`native/ios/scripts/globes/bake.js`) into `Resources/Globes`, 9.4 MB in all. On screen the
+   (`native/ios/scripts/globes/bake.js`) into `Resources/Globes`, 9.4 MB in all. The firs, the
+   Christmas tree and the lamp that stand inside every globe are not from that page: they're
+   path-traced (`scripts/trim/theatre.js`, packed into `theatre.globe`, 0.6 MB), as flat layers
+   with their glow apart. Falling snow comes to rest on the lamp's cap only: a fir's outline has
+   nowhere level for it. On screen the
    detail follows what the GPU manages (`story_globe` in the app log). The monthly weather is only
    in Winter Hills.
+   **Ornaments (built):** they hang still and only turn slowly (swinging looked cheap), at
+   different depths: two in focus under the garland, one close to the reader, one behind it. Near
+   ones pass faster when the page turns. Tapped, an ornament flies into the globe behind the
+   snow, and the globe's photo comes out and takes its place (`StoryStage.Flight`,
+   `StoryWords.swap`); the globe shakes once that one is back on its thread.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
-   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (2.0 MB), and loaded by
+   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (1.3 MB), and loaded by
    `StoryTrim`. The same ones are used in every style, Winter Hills included.
    - *Garland and tree* are modelled needle by needle and path-traced in Blender (through Baku).
      Their fairy lights are separate pictures, every third bulb in its own colour channel, added
@@ -53,16 +62,27 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
      the snow following. The tree's page is one picture of the whole place (fir, snow, far wood,
      dusk), the same after every style: a room fades into it, Winter Hills slides to it. Ornaments
      hang from ends of boughs the script found (`StoryStage.treeHooks`).
-   - *Ornaments* are balls of cut crystal: a flat window in front, rings of facets round it. The
-     script follows a ray through every pixel once (`crystal.js`) and keeps where it ends: a place
-     on the photo, for red and for blue, or a direction in the room. The shader looks the photo up
-     there, so any photo is seen through real facets for a few texture reads. Faces sit in the
-     window, undistorted; the facets round it repeat pieces of the photo, and the rim shows the room.
-   - *Snowflakes* are four designs of cut stones traced the same way. They hang from the garland
-     between the photos and on the tree, turn on their threads, and can't be tapped.
+   - *Ornaments* are balls of thin blown glass (`ornament.js`): nearly invisible in the middle, a
+     bright rim, window reflections, a glass neck with a metal ring, and a small tag, gold or
+     silver with the style, on which the year is written when the page is drawn. A heap of cut
+     crystal chips lies in the bottom, a few cling to the glass round the rim. The photo stands
+     inside as a round print that melts into clear glass at its edge, undistorted, so faces read.
+     It's one path-traced picture with clear glass kept clear; the shader puts the photo behind
+     it and tints it with the room. Nothing in it changes from frame to frame except a slow turn
+     and, every 13 to 21 seconds for about a second, one glint; what it does is seeded by the
+     photo, not by where it hangs.
+   - *Out of focus* (`blur`, 0 to 1, in the sprite's `clip.x`): the shader reads the ornament or
+     snowflake at 19 places over a disc (0.12 of the radius across at 1), each from a coarser
+     level of the picture, so the outline spreads and softens as through a lens. The year fades,
+     and a glint opens into a small disc.
+   - *Snowflakes* are four designs of cut stones. The script follows a ray through every pixel
+     once (`crystal.js`) and keeps the direction in the room it ends in, which the shader looks
+     up. They hang from the garland between the photos and on the tree, turn on their threads,
+     and can't be tapped. The tree's star is a fifth design, lit warm.
    - *Each room's light* is a small picture of every direction (`ROOMS` in `crystal.js`: colours,
-     a window, lamps). Crystal mirrors and bends it, so it sparkles as it swings and belongs to the
+     a window, lamps). Crystal mirrors and bends it, so it sparkles as it turns and belongs to the
      room; the garland takes the room's colour (`GlobeStyle.trim`) and throws a shadow on the wall.
+     The garland's picture is lit the same in every tile, so it repeats without a seam.
 4. **Words (built).** Every line can be edited; until then it uses `StoryWords.lines`, which claim
    nothing about what happened. "Help Me Write" turns typed notes into a line with Apple's model on
    the phone (`StoryWriter`); it's plain, and sometimes mixes up who did what.

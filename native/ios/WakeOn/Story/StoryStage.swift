@@ -33,6 +33,8 @@ struct StoryStage {
     let book: StoryBook
     /// Screen height over its width.
     let height: Double
+    /// The ornament on its way into the globe, or out of it.
+    var flight: Flight?
 
     static let spacing = 1.15
     static let globe = (x: 0.0, y: 0.15, r: 0.35)
@@ -41,6 +43,22 @@ struct StoryStage {
     /// The garland's picture, height over width.
     static let garlandShape = 0.25
     private var half: Double { height / 2 }
+
+    /// An ornament between its place and the globe. `page`: as in `position`. `away`: 0 on its
+    /// thread … 1 in the globe. `mist`: how much the snow hides the globe's photo.
+    struct Flight: Equatable {
+        var page: Int, ornament: Int, away = 0.0, alpha = 1.0, mist = 0.0
+
+        static let there = 1.0, back = 1.3
+        /// Into the globe, `s` seconds after the tap. It stays there, snowed in, until its photo is ready.
+        static func going(_ page: Int, _ ornament: Int, after s: Double) -> Flight {
+            Flight(page: page, ornament: ornament, away: ease(s / 0.95), alpha: 1 - ease((s - 0.68) / 0.27), mist: ease((s - 0.35) / 0.6))
+        }
+        /// The photo from before comes out and takes the empty place, `s` seconds after the change.
+        static func returning(_ page: Int, _ ornament: Int, after s: Double) -> Flight {
+            Flight(page: page, ornament: ornament, away: 1 - ease((s - 0.1) / 1.15), alpha: ease((s - 0.1) / 0.35), mist: 1 - ease((s - 0.15) / 1.1))
+        }
+    }
     /// The text sits on the snow, not at the bottom of a tall phone.
     private var textY: Double { min((0.635 + half) / 2, 0.80) }
 
@@ -82,8 +100,10 @@ struct StoryStage {
         // As large as fits between the ornaments and the words.
         let floor = 0.59, r = min(0.36, (floor + half - 0.53) / 3.1)
         let part = along - along.rounded(.down), half = min(part, 1 - part)
-        let turn = GlobeTurn(yaw: 2 * .pi * along, sway: Self.sway * sin(2 * .pi * part), mist: Self.ease(half / 0.44), clear: 1 - Self.ease((half - 0.04) / 0.38))
-        return Moment(index: min(max(Int(along.rounded()), 0), book.count - 2), turn: turn, alpha: 1 - Self.ease((position - last) / 0.6),
+        let index = min(max(Int(along.rounded()), 0), book.count - 2)
+        var turn = GlobeTurn(yaw: 2 * .pi * along, sway: Self.sway * sin(2 * .pi * part), mist: Self.ease(half / 0.44), clear: 1 - Self.ease((half - 0.04) / 0.38))
+        if let flight, flight.page == index { turn.mist = max(turn.mist, flight.mist); turn.clear = min(turn.clear, 1 - flight.mist) }
+        return Moment(index: index, turn: turn, alpha: 1 - Self.ease((position - last) / 0.6),
                       place: GlobePlace(frame: height / r, middle: floor / r))
     }
 
@@ -105,18 +125,27 @@ struct StoryStage {
         for index in 0..<book.count {
             let x = (Double(index) - position) * Self.spacing
             guard abs(x) < 1.12 else { continue }
+            let hung = trimmings(index)
+            hang(hung, x, index: index, behind: true, t: t, shown: shown, into: &out)
             garland(x, index: index, t: t, night: 1 - moment.alpha, shown: shown, into: &out)
+            hang(hung, x, index: index, behind: false, t: t, shown: shown, into: &out)
             guard index < book.count - 1 else { continue }
-            // The cover hangs four of the year's photos.
-            let some = book.pages.enumerated().filter { $0.offset % max(book.pages.count / 4, 1) == 0 }.map(\.element.main)
-            let page = index == 0 ? StoryPage(month: 1, start: .distantPast, photos: [""] + some, line: "") : book.pages[index - 1]
-            hang(page, x, t: t, shown: shown, into: &out)
-            let words = index == 0 ? "cover" : "line-\(page.month)"
+            let words = index == 0 ? "cover" : "line-\(book.pages[index - 1].month)"
             var draw = sprite(.picture, x, textY, 0.46, 0.46 * StoryArt.textShape, alpha: shown(words), color: book.style.ink, texture: words, param: 1)
             draw.sprite.extra.x = book.style.pale ? 0 : 0.75
             out.append(draw)
         }
+        fly(position, to: (0, 0.59 - 2.047 * 0.59 / moment.place.middle, 0.59 / moment.place.middle), t: t, shown: shown, into: &out)
         return out
+    }
+
+    /// The page whose photos hang from the garland; the cover hangs four of the year's.
+    private func trimmings(_ index: Int) -> StoryPage? {
+        guard index > 0 else {
+            let some = book.pages.enumerated().filter { $0.offset % max(book.pages.count / 4, 1) == 0 }.map(\.element.main)
+            return StoryPage(month: 1, start: .distantPast, photos: [""] + some, line: "")
+        }
+        return index < book.count - 1 ? book.pages[index - 1] : nil
     }
 
     /// `only`: just this page, without the garland.
@@ -136,8 +165,13 @@ struct StoryStage {
             if index == 0 { cover(x, t: t, stir: stir, shown: shown, into: &out) }
             else if index == book.count - 1 { ending(x, t: t, since: sinceEnd, shown: shown, into: &out) }
             else { page(book.pages[index - 1], x, t: t, stir: stir, shown: shown, into: &out) }
-            if only == nil { garland(x, index: index, t: t, night: 1, shown: shown, into: &out) }
+            guard only == nil else { continue }
+            let hung = index == 0 ? nil : trimmings(index)
+            hang(hung, x, index: index, behind: true, t: t, shown: shown, into: &out)
+            garland(x, index: index, t: t, night: 1, shown: shown, into: &out)
+            hang(hung, x, index: index, behind: false, t: t, shown: shown, into: &out)
         }
+        if only == nil { fly(position, to: Self.globe, t: t, shown: shown, into: &out) }
         // Snow falls in front of everything, all year: it's a Christmas book.
         for i in 0..<54 {
             let h = Double(i), near = Self.hash(h + 3)
@@ -157,43 +191,67 @@ struct StoryStage {
     private func page(_ page: StoryPage, _ x: Double, t: Double, stir: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
         snowGlobe(x, y: Self.globe.y, r: Self.globe.r, photo: page.main, month: page.month, plate: "plate-\(page.month)",
                   t: t, stir: stir, shown: shown, into: &out)
-        hang(page, x, t: t, shown: shown, into: &out)
         text("line-\(page.month)", x, shown: shown, into: &out)
     }
 
-    private func hang(_ page: StoryPage, _ x: Double, t: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
-        for ornament in ornaments(of: page, t: t) {
-            let (px, py) = (x + ornament.x, ornament.y)
-            thread(from: (x + ornament.hook.x, ornament.hook.y), to: Self.eye(px, py, ornament.r, swing: ornament.swing), into: &out)
-            bauble(ornament.photo, px, py, ornament.r, swing: ornament.swing, t: t, shown: shown, into: &out)
+    private func hang(_ page: StoryPage?, _ x: Double, index: Int, behind: Bool, t: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
+        guard let page else { return }
+        for (i, ornament) in ornaments(of: page).enumerated().sorted(by: { $0.element.depth < $1.element.depth }) where (ornament.depth < 0) == behind {
+            if let flight, flight.page == index, flight.ornament == i { continue }
+            let px = Self.across(x, ornament.depth) + ornament.x
+            thread(from: (px, ornament.hook), to: (px, ornament.y - ornament.r * Self.eye), blur: ornament.blur, into: &out)
+            bauble(ornament.photo, px, ornament.y, ornament.r, t: t, shown: shown, into: &out, blur: ornament.blur)
         }
     }
 
-    struct Ornament { var photo: String; var x: Double; var y: Double; var r: Double; var swing: Double; var hook: (x: Double, y: Double) }
+    /// The ornament in the air: off its thread, up to the reader and into the globe.
+    private func fly(_ position: Double, to globe: (x: Double, y: Double, r: Double), t: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
+        guard let flight, let page = trimmings(flight.page) else { return }
+        let all = ornaments(of: page), x = (Double(flight.page) - position) * Self.spacing
+        guard all.indices.contains(flight.ornament), abs(x) < 1.12 else { return }
+        let o = all[flight.ornament], u = flight.away, from = Self.across(x, o.depth) + o.x
+        // It drops a little as it comes free, so its way is a curve.
+        let px = from + (x + globe.x - from) * u, py = o.y + (globe.y - o.y) * u + 0.07 * sin(.pi * u), r = o.r + (globe.r * 0.9 - o.r) * u
+        let tied = max(0, 1 - u * 12)
+        if tied > 0 { thread(from: (px, o.hook), to: (px, py - r * Self.eye), blur: o.blur, alpha: tied, into: &out) }
+        bauble(o.photo, px, py, r, t: t, shown: shown, into: &out, blur: o.blur * max(0, 1 - u * 2.5), alpha: flight.alpha)
+    }
 
-    /// The month's other photos, hanging from the garland. Also where to tap.
-    func ornaments(of page: StoryPage, t: Double) -> [Ornament] {
-        let spots = [(-0.365, 0.565, 0.108), (0.36, 0.585, 0.108), (-0.125, 0.405, 0.1), (0.125, 0.425, 0.1)]
+    /// Where a page's middle is for something nearer or further than the garland: it passes
+    /// faster or slower.
+    private static func across(_ x: Double, _ depth: Double) -> Double { x * (1 + 0.3 * depth) }
+    /// From an ornament's middle up to where its thread ties on, in radii.
+    static let eye = 1.55
+
+    /// `depth`: -1 behind the garland … 0 under it … 1 near the reader. `hook`: how high its thread goes.
+    struct Ornament { var photo: String; var x: Double; var y: Double; var r: Double; var depth: Double; var blur: Double; var hook: Double }
+
+    /// The month's other photos. They hang still, at different depths: two under the garland, in
+    /// focus, one close to the reader and one behind. Also where to tap.
+    func ornaments(of page: StoryPage) -> [Ornament] {
+        let spots = [(0.350, 0.600, 0.105, 0.0, 0.0), (-0.130, 0.420, 0.092, 0.0, 0.0), (-0.362, 0.655, 0.130, 1.0, 0.45), (0.140, 0.340, 0.062, -1.0, 0.7)]
+        let side = Self.side(page.month)
         return zip(page.photos.dropFirst(), spots).enumerated().map { i, item in
-            let (photo, spot) = item
-            let swing = 0.045 * sin(t * (0.9 + 0.13 * Double(i)) + Double(i) * 1.9)
-            let hook = (x: spot.0, y: Self.garlandY(spot.0, half: half))
-            let length = spot.1 - half - hook.y
-            return Ornament(photo: photo, x: hook.x - sin(swing) * length, y: hook.y + cos(swing) * length, r: spot.2, swing: swing, hook: hook)
+            let (photo, spot) = item, n = Double(page.month * 4 + i)
+            let x = side * spot.0 + 0.012 * (Self.hash(n) - 0.5), y = spot.1 + 0.024 * (Self.hash(n + 0.5) - 0.5) - half
+            return Ornament(photo: photo, x: x, y: y, r: spot.2, depth: spot.3, blur: spot.4, hook: spot.3 > 0 ? -half - 0.02 : Self.garlandY(x, half: half))
         }
     }
 
-    struct Flake { var x: Double; var y: Double; var r: Double; var swing: Double; var turn: Double; var design: Int; var hook: (x: Double, y: Double) }
+    /// Every other page is the other way round.
+    private static func side(_ month: Int) -> Double { month % 2 == 0 ? -1 : 1 }
 
-    /// Crystal snowflakes on the garland of a page, between the photos and above the globe.
-    /// They aren't for tapping.
+    struct Flake { var x: Double; var y: Double; var r: Double; var turn: Double; var design: Int; var depth: Double; var blur: Double; var hook: Double }
+
+    /// Crystal snowflakes on the garland of a page, between the photos and above the globe, near
+    /// and far too. They turn on their threads. They aren't for tapping.
     func flakes(page index: Int, t: Double) -> [Flake] {
-        let spots = [(-0.30, 0.33, 0.055), (0.295, 0.345, 0.055), (-0.435, 0.33, 0.042), (0.435, 0.345, 0.042)]
+        let spots = [(-0.270, 0.315, 0.052, 0.0, 0.0), (0.262, 0.385, 0.046, 0.0, 0.0), (-0.445, 0.380, 0.072, 1.0, 0.9), (0.440, 0.300, 0.032, -1.0, 0.7)]
+        let side = Self.side(book.pages.indices.contains(index - 1) ? book.pages[index - 1].month : 1)
         return spots.enumerated().map { i, spot in
-            let n = Double(index * 4 + i), swing = 0.06 * sin(t * (0.8 + 0.2 * Self.hash(n)) + n * 2.3)
-            let hook = (x: spot.0, y: Self.garlandY(spot.0, half: half)), length = spot.1 - half - hook.y
-            return Flake(x: hook.x - sin(swing) * length, y: hook.y + cos(swing) * length, r: spot.2, swing: swing,
-                         turn: 0.95 * sin(t * (0.33 + 0.2 * Self.hash(n + 5)) + n * 1.7), design: (index + i) % 4, hook: hook)
+            let n = Double(index * 4 + i), x = side * spot.0
+            return Flake(x: x, y: spot.1 - half, r: spot.2, turn: 0.95 * sin(t * (0.33 + 0.2 * Self.hash(n + 5)) + n * 1.7), design: (index + i) % 4,
+                         depth: spot.3, blur: spot.4, hook: spot.3 > 0 ? -half - 0.02 : Self.garlandY(x, half: half))
         }
     }
 
@@ -206,7 +264,7 @@ struct StoryStage {
             return (page, center.x + u * cos(roll) - v * sin(roll), center.y - 0.04 + u * sin(roll) + v * cos(roll), sin(angle))
         }.sorted { $0.z < $1.z }
         func draw(_ p: (page: StoryPage, x: Double, y: Double, z: Double)) {
-            bauble(p.page.main, p.x, p.y, 0.056 * (1 + 0.22 * p.z), swing: 0, t: t, shown: shown, into: &out, dim: 0.72 + 0.28 * (p.z + 1) / 2)
+            bauble(p.page.main, p.x, p.y, 0.056 * (1 + 0.22 * p.z), t: t, shown: shown, into: &out, dim: 0.72 + 0.28 * (p.z + 1) / 2)
         }
         for p in around where p.z < 0 { draw(p) }
         let hero = book.pages.last?.main ?? ""
@@ -242,23 +300,22 @@ struct StoryStage {
         out.append(lights)
         let night = GlobeStyle.classic
         for (i, (page, hook)) in zip(book.pages, Self.treeSpots).enumerated() {
-            let r = 0.054, swing = 0.03 * sin(t * 0.8 + hook.0 * 20), length = 0.012 + r * 1.62
-            let (px, py) = (x + hook.0 - sin(swing) * length, down + hook.1 + cos(swing) * length)
-            thread(from: (x + hook.0, down + hook.1), to: Self.eye(px, py, r, swing: swing), into: &out)
+            let r = 0.054, px = x + hook.0, py = down + hook.1 + 0.012 + r * (Self.eye + 0.1)
+            thread(from: (px, down + hook.1), to: (px, py - r * Self.eye), into: &out)
             // It hangs among the boughs: they're a little darker behind it.
             out.append(sprite(.shadow, px + r * 0.2, py + r * 0.3, r * 1.5, r * 1.5, alpha: 0.75, color: SIMD3(0.0, 0.01, 0.01)))
-            bauble(page.main, px, py, r, swing: swing, t: t + Double(i) * 7, shown: shown, into: &out, style: night, lit: on)
+            bauble(page.main, px, py, r, t: t + Double(i) * 7, shown: shown, into: &out, style: night, lit: on)
         }
         for (i, hook) in Self.treeFlakes.enumerated() {
-            let n = Double(i) + 90, swing = 0.05 * sin(t * 0.9 + n), r = 0.04
-            thread(from: (x + hook.0, down + hook.1), to: (x + hook.0 - sin(swing) * 0.02, down + hook.1 + 0.02), into: &out)
-            flake(x + hook.0 - sin(swing) * (0.02 + r), down + hook.1 + cos(swing) * (0.02 + r), r, swing: swing, turn: 0.95 * sin(t * 0.4 + n * 1.7), design: i % 4, style: night, into: &out)
+            let n = Double(i) + 90, r = 0.04
+            thread(from: (x + hook.0, down + hook.1), to: (x + hook.0, down + hook.1 + 0.02), into: &out)
+            flake(x + hook.0, down + hook.1 + 0.02 + r, r, turn: 0.95 * sin(t * 0.4 + n * 1.7), design: i % 4, style: night, into: &out)
         }
         // The star: cut crystal, lit from inside when its turn comes, a soft warm light round it.
         let starOn = Self.ease((since - 3.2) / 1)
         out.append(sprite(.shine, x, down, w, h, alpha: shown("scene-star") * starOn, color: Self.rgb(0xFFC27A), texture: "scene-star", param: -2,
                           extra: SIMD4(Float(0.9 + 0.1 * sin(t * 1.3)), 0, 0, soft)))
-        flake(x + scene.star.x, down + scene.star.y, 0.066, swing: 0, turn: 0.3 * sin(t * 0.35), design: 4, style: night, glow: 0.8 * starOn, into: &out)
+        flake(x + scene.star.x, down + scene.star.y, 0.066, turn: 0.3 * sin(t * 0.35), design: 4, style: night, glow: 0.8 * starOn, into: &out)
         out.append(sprite(.glint, x + scene.star.x - 0.012, down + scene.star.y - 0.014, 0.10, 0.10, alpha: starOn * (0.35 + 0.15 * sin(t * 0.9)), color: Self.rgb(0xFFF0D0)))
         text("letter", x, shown: shown, into: &out, alpha: Self.ease((since - 4) / 2), pale: true)
     }
@@ -347,50 +404,48 @@ struct StoryStage {
         }
     }
 
-    /// Where the thread ties on: the ring above a ball of radius `r` at (x, y).
-    static func eye(_ x: Double, _ y: Double, _ r: Double, swing: Double) -> (x: Double, y: Double) { (x + 1.55 * r * sin(swing), y - 1.55 * r * cos(swing)) }
-
     /// A photo in a ball of thin blown glass: a ring and a tag with the year on its neck, a drift
-    /// of crystal chips in the bottom. `r`: the ball's radius. `lit`: 0…1, how much the tree's
-    /// lights add. `blur`: 0 in focus … 1, when every point of it is a disc 0.12 of `r` across. It turns a little on its thread, slowly; what it looks like is seeded by the
-    /// photo, never by where it is, so nothing changes from frame to frame.
-    private func bauble(_ photo: String, _ x: Double, _ y: Double, _ r: Double, swing: Double, t: Double, shown: (String) -> Double,
-                        into out: inout [StoryDraw], dim: Double = 1, style: GlobeStyle? = nil, lit: Double = 0, blur: Double = 0) {
+    /// of crystal chips in the bottom. `r`: the ball's radius; the ring is `eye` radii above its
+    /// middle. `style`: whose light it's in. `lit`: 0…1, how much the tree's lights add.
+    /// `blur`: 0 in focus … 1, when every point of it is a disc 0.12 of `r` across. It turns a
+    /// little on its thread, slowly; what it looks like is seeded by the photo, never by where
+    /// it is, so nothing changes from frame to frame.
+    private func bauble(_ photo: String, _ x: Double, _ y: Double, _ r: Double, t: Double, shown: (String) -> Double,
+                        into out: inout [StoryDraw], dim: Double = 1, style: GlobeStyle? = nil, lit: Double = 0, blur: Double = 0, alpha: Double = 1) {
         let key = "small-\(photo)", style = style ?? book.style
-        let seed = Self.hash(Double(photo.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) % 100_003 }))
-        // From the ball's middle, in radii, to the page: the picture hangs and swings about it.
-        func at(_ u: Double, _ v: Double) -> (Double, Double) { (x + r * (u * cos(swing) - v * sin(swing)), y + r * (u * sin(swing) + v * cos(swing))) }
-        let middle = at(0, -0.3)
-        // The sprite is a little larger than the picture, which spreads when it's out of focus.
-        var ball = sprite(.crystal, middle.0, middle.1, r * 1.1 * 1.12, r * 1.4 * 1.12, alpha: 1, color: style.trim.light * Float(dim), texture: key, param: shown(key), turn: swing,
+        let seed = Self.hash(Double(photo.utf8.reduce(0) { ($0 * 31 + Int($1)) % 9973 }))
+        // The picture is taller than the ball, by its neck and ring; a little larger still, since
+        // it spreads when it's out of focus.
+        var ball = sprite(.crystal, x, y - 0.3 * r, r * 1.1 * 1.12, r * 1.4 * 1.12, alpha: alpha, color: style.trim.light * Float(dim), texture: key, param: shown(key),
                           extra: SIMD4(Float(style.veil), Float(0.3 * sin(t * 0.27 + seed * 40)), style.gilt ? 1 : 0, Float(lit)))
         ball.sprite.color.w = Float(dim)
         ball.sprite.clip.x = Float(blur)
         out.append(ball)
-        // The year, engraved on the tag.
-        let tag = at(0.2, -1.175), ink: UInt32 = style.gilt ? 0x6B4A16 : 0x4E5560
-        out.append(sprite(.picture, tag.0, tag.1, r * 0.30, r * 0.06, alpha: shown("plate-year") * dim * max(0, 1 - 3 * blur), color: Self.rgb(ink), texture: "plate-year", param: 1, turn: swing + 0.32))
+        // The year, engraved on the tag; too fine to be seen out of focus.
+        out.append(sprite(.picture, x + 0.2 * r, y - 1.175 * r, r * 0.30, r * 0.06, alpha: shown("plate-year") * dim * alpha * max(0, 1 - 3 * blur),
+                          color: Self.rgb(style.gilt ? 0x6B4A16 : 0x4E5560), texture: "plate-year", param: 1, turn: 0.32))
         // Now and then, for about a second, a chip or the glass catches a lamp. Rarely: each ball
         // has its own slow beat, so a page shows one at a time, or none.
         let beat = 13 + 8 * seed, phase = (t + seed * 97).truncatingRemainder(dividingBy: beat)
         guard phase < 1.2 else { return }
         let which = Self.hash(seed * 7 + ((t + seed * 97) / beat).rounded(.down)), flash = pow(sin(.pi * phase / 1.2), 2)
-        let spot = which < 0.5 ? at(-0.42 + 0.5 * which, 0.66) : at(-0.36, -0.50)
-        out.append(sprite(.glint, spot.0, spot.1, r * 0.42, r * 0.42, alpha: 0.75 * flash * dim, color: SIMD3(1, 0.97, 0.9), param: blur))
+        let spot = which < 0.5 ? (-0.42 + 0.5 * which, 0.66) : (-0.36, -0.50)
+        out.append(sprite(.glint, x + spot.0 * r, y + spot.1 * r, r * 0.42, r * 0.42, alpha: 0.75 * flash * dim * alpha, color: SIMD3(1, 0.97, 0.9), param: blur))
     }
 
-    /// `design`: 0…3 the snowflakes, 4 the tree's star. `glow`: light of its own, warm.
-    /// `blur`: as the ball's.
-    private func flake(_ x: Double, _ y: Double, _ r: Double, swing: Double, turn: Double, design: Int, style: GlobeStyle? = nil, glow: Double = 0, blur: Double = 0, into out: inout [StoryDraw]) {
-        var flake = sprite(.flake, x, y, r * 1.12, r * 1.12, alpha: 1, color: SIMD3(1, 1, 1) + SIMD3(1.0, 0.78, 0.45) * Float(glow), turn: swing,
+    /// `design`: 0…3 the snowflakes, 4 the tree's star. `glow`: light of its own, warm. `blur`: as the ball's.
+    private func flake(_ x: Double, _ y: Double, _ r: Double, turn: Double, design: Int, style: GlobeStyle? = nil, glow: Double = 0, blur: Double = 0, into out: inout [StoryDraw]) {
+        // A little larger than the flake, which spreads when it's out of focus.
+        var draw = sprite(.flake, x, y, r * 1.12, r * 1.12, alpha: 1, color: SIMD3(1, 1, 1) + SIMD3(1.0, 0.78, 0.45) * Float(glow),
                           extra: SIMD4(Float(turn), Float((style ?? book.style).room), Float(design), 0))
-        flake.sprite.clip.x = Float(blur)
-        out.append(flake)
+        draw.sprite.clip.x = Float(blur)
+        out.append(draw)
     }
 
-    private func thread(from: (x: Double, y: Double), to: (x: Double, y: Double), into out: inout [StoryDraw]) {
-        let dx = to.x - from.x, dy = to.y - from.y
-        out.append(sprite(.thread, (from.x + to.x) / 2, (from.y + to.y) / 2, 0.0017, hypot(dx, dy) / 2, alpha: 0.85,
+    private func thread(from: (x: Double, y: Double), to: (x: Double, y: Double), blur: Double = 0, alpha: Double = 1, into out: inout [StoryDraw]) {
+        // Out of focus a thread is wider and fainter.
+        let wide = 1 + 2.5 * blur, dx = to.x - from.x, dy = to.y - from.y
+        out.append(sprite(.thread, (from.x + to.x) / 2, (from.y + to.y) / 2, 0.0017 * wide, hypot(dx, dy) / 2, alpha: 0.85 * alpha / wide,
                           color: Self.rgb(book.style.gilt ? 0xE8C27A : 0xDDE3EA), turn: -atan2(dx, dy)))
     }
 
@@ -411,10 +466,14 @@ struct StoryStage {
     private func garland(_ x: Double, index: Int, t: Double, night: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
         let room = book.style.trim, dusk = GlobeStyle.night
         let light = room.light + (dusk.light - room.light) * Float(night), lamps = room.lamps + (dusk.lamps - room.lamps) * night
-        for f in flakes(page: index, t: t) {
-            thread(from: (x + f.hook.x, f.hook.y), to: (x + f.x + sin(f.swing) * f.r, f.y - cos(f.swing) * f.r), into: &out)
-            flake(x + f.x, f.y, f.r, swing: f.swing, turn: f.turn, design: f.design, style: night > 0.5 ? .classic : nil, into: &out)
+        let all = flakes(page: index, t: t)
+        func hang(_ f: Flake) {
+            let fx = Self.across(x, f.depth) + f.x
+            thread(from: (fx, f.hook), to: (fx, f.y - f.r), blur: f.blur, into: &out)
+            flake(fx, f.y, f.r, turn: f.turn, design: f.design, style: night > 0.5 ? .classic : nil, blur: f.blur, into: &out)
         }
+        for f in all where f.depth <= 0 { hang(f) }
+        defer { for f in all where f.depth > 0 { hang(f) } }
         // The sprite reaches below the picture, for the shadow on the wall to end softly in.
         let depth = Self.spacing * Self.garlandShape / 2, below = 0.3
         out.append(sprite(.lit, x, -half + depth * (1 + below), Self.spacing / 2, depth * (1 + below), alpha: shown("garland"), color: light, texture: "garland",

@@ -1,7 +1,6 @@
 /* Cut crystal for the storybook, traced once here so the phone only looks things up.
    For each pixel of a crystal seen straight on: the facet it's on (its normal), and where the light
-   that reaches the eye through it came from: a place on the photo inside, or a direction in the
-   room. The shader (StoryShaders.metal, `crystal`) turns those into colour with the room's light.
+   that reaches the eye through it came from: a direction in the room. The shader (StoryShaders.metal, `crystal`) turns those into colour with the room's light.
    y is up here; pictures are written top row first. */
 'use strict';
 const V = {
@@ -18,45 +17,6 @@ const reflect = (d, n) => V.sub(d, V.mul(n, 2 * V.dot(d, n)));
 const fresnel = (c, r0 = 0.045) => r0 + (1 - r0) * Math.pow(1 - Math.min(Math.max(c, 0), 1), 5);
 /* Red, green, blue bend differently: more than real crystal, so the fire shows at this size. */
 const IOR = [1.515, 1.545, 1.580];
-
-/* The ball: a flat window in front for the photo, rings of facets round it, the same behind. */
-function ballPlanes() {
-  const planes = [{ n: [0, 0, 1], d: 0.875 }, { n: [0, 0, -1], d: 0.875 }], around = 16;
-  [[35, 0], [49, 0.5], [63, 0], [77, 0.5], [90, 0], [103, 0.5], [117, 0], [131, 0.5], [145, 0]].forEach(([tilt, phase]) => {
-    for (let i = 0; i < around; i++) {
-      const a = (i + phase) / around * 2 * Math.PI, t = tilt * Math.PI / 180;
-      planes.push({ n: [Math.sin(t) * Math.cos(a), Math.sin(t) * Math.sin(a), Math.cos(t)], d: 1 });
-    }
-  });
-  const fit = 0.94;   // its corners stay inside the picture
-  return planes.map(p => ({ n: p.n, d: p.d * fit }));
-}
-const PHOTO = 0.74, PHOTO_Z = 0.25;   // radius of the photo, and how far in front of the middle it stands
-
-/* One ray into the ball at (x, y). Returns null outside, or
-   {n, facet, uv, photo (weight, less from behind), dir, weight}. */
-function traceBall(planes, x, y, ior) {
-  let o = [x, y, 5], d = [0, 0, -1], tin = -1e9, tout = 1e9, first = -1;
-  planes.forEach((p, i) => { const k = V.dot(p.n, d), t = (p.d - V.dot(p.n, o)) / k; if (k < 0) { if (t > tin) { tin = t; first = i; } } else if (t < tout) tout = t; });
-  if (tin >= tout) return null;
-  const n = planes[first].n, out = { n, facet: first, photo: 0, weight: 0, uv: [0, 0], dir: [0, 0, 0] };
-  let w = 1 - fresnel(n[2]);
-  o = V.add(o, V.mul(d, tin)); d = refract(d, n, 1 / ior);
-  for (let bounce = 0; bounce < 12; bounce++) {
-    let t = 1e9, hit = -1;
-    planes.forEach((p, i) => { const k = V.dot(p.n, d); if (k > 1e-9) { const s = (p.d - V.dot(p.n, o)) / k; if (s < t) { t = s; hit = i; } } });
-    const tp = Math.abs(d[2]) > 1e-9 ? (PHOTO_Z - o[2]) / d[2] : -1;
-    if (tp > 1e-6 && tp < t) {
-      const q = V.add(o, V.mul(d, tp));
-      if (Math.hypot(q[0], q[1]) < PHOTO) { out.uv = [q[0] / PHOTO, q[1] / PHOTO]; out.photo = w * (d[2] < 0 ? 1 : 0.55) * Math.pow(0.9, bounce); return out; }
-    }
-    o = V.add(o, V.mul(d, t));
-    const m = V.mul(planes[hit].n, -1), through = refract(d, m, ior);
-    if (through) { out.dir = through; out.weight = w * (1 - fresnel(V.dot(through, planes[hit].n))); return out; }
-    d = reflect(d, m);
-  }
-  return out;   // lost inside: dark
-}
 
 /* A snowflake is cut stones side by side. A stone is a convex outline whose edges slope up to a
    flat top (or a ridge, when narrow), and down to a point behind. */
@@ -115,7 +75,7 @@ function surface(stones, x, y, back) {
 function traceFlake(stones, x, y, ior) {
   const front = surface(stones, x, y, false);
   if (front.h <= 0) return null;
-  const out = { n: front.n, facet: front.id, photo: 0, weight: 0, uv: [0, 0], dir: [0, 0, 0] };
+  const out = { n: front.n, facet: front.id, weight: 0, dir: [0, 0, 0] };
   let o = [x, y, front.h], d = refract([0, 0, -1], front.n, 1 / ior), w = 1 - fresnel(front.n[2]);
   const inside = p => { const f = surface(stones, p[0], p[1], false).h; return f > 0 && p[2] < f && p[2] > -surface(stones, p[0], p[1], true).h; };
   for (let bounce = 0; bounce < 8; bounce++) {
@@ -135,10 +95,10 @@ function traceFlake(stones, x, y, ior) {
   return out;
 }
 
-/* Traces a `size` square. Returns planes of floats: n (2), dir (3), weight, photo, uvR (2), uvB (2), alpha, edge. */
+/* Traces a `size` square. Returns planes of floats: n (2), dir (3), spread (3), weight, alpha, edge. */
 function bake(size, trace) {
-  const px = size * size, m = { n: new Float32Array(px * 2), dir: new Float32Array(px * 3), spread: new Float32Array(px * 3), weight: new Float32Array(px), photo: new Float32Array(px),
-    uvR: new Float32Array(px * 2), uvB: new Float32Array(px * 2), alpha: new Float32Array(px), edge: new Float32Array(px), size };
+  const px = size * size, m = { n: new Float32Array(px * 2), dir: new Float32Array(px * 3), spread: new Float32Array(px * 3), weight: new Float32Array(px),
+    alpha: new Float32Array(px), edge: new Float32Array(px), size };
   const sub = 4;
   for (let j = 0; j < size; j++) for (let i = 0; i < size; i++) {
     const k = j * size + i, x = (i + 0.5) / size * 2 - 1, y = 1 - (j + 0.5) / size * 2;
@@ -159,20 +119,12 @@ function bake(size, trace) {
     const [r, g, bl] = rays;
     if (!g) continue;
     m.n[k * 2] = g.n[0]; m.n[k * 2 + 1] = g.n[1];
-    m.photo[k] = g.photo; m.weight[k] = g.weight;
+    m.weight[k] = g.weight;
     for (let c = 0; c < 3; c++) { m.dir[k * 3 + c] = g.dir[c]; m.spread[k * 3 + c] = (bl && r && bl.weight > 0 && r.weight > 0) ? bl.dir[c] - r.dir[c] : 0; }
-    const ur = r && r.photo > 0 ? r.uv : g.uv, ub = bl && bl.photo > 0 ? bl.uv : g.uv;
-    m.uvR[k * 2] = ur[0]; m.uvR[k * 2 + 1] = ur[1]; m.uvB[k * 2] = ub[0]; m.uvB[k * 2 + 1] = ub[1];
   }
   return m;
 }
 
-const ball = size => { const planes = ballPlanes(); return bake(size, (x, y, n, quick) => quick ? (traceBallQuick(planes, x, y)) : traceBall(planes, x, y, n)); };
-function traceBallQuick(planes, x, y) {
-  let tin = -1e9, tout = 1e9, first = -1;
-  planes.forEach((p, i) => { const k = -p.n[2], t = (p.d - p.n[0] * x - p.n[1] * y - p.n[2] * 5) / k; if (k < 0) { if (t > tin) { tin = t; first = i; } } else if (k > 0 && t < tout) tout = t; });
-  return tin < tout ? { facet: first } : null;
-}
 /* A little smaller than its square, so its neighbours in the file don't show at its edge. */
 const flake = (index, size) => bake(size, (x, y, n, quick) => { x /= 0.94; y /= 0.94; if (quick) { const s = surface(FLAKES[index], x, y, false); return s.h > 0 ? { facet: s.id } : null; } return traceFlake(FLAKES[index], x, y, n); });
 
@@ -216,4 +168,4 @@ function room(style, w = 256, h = 128) {
 const ROOM_TOP = 8;   // the brightest a room's picture holds
 const roomBytes = r => { const o = new Uint8Array(r.w * r.h * 4); for (let i = 0; i < r.w * r.h; i++) { for (let q = 0; q < 3; q++) o[i * 4 + q] = Math.round(255 * Math.pow(Math.min(r.data[i * 3 + q] / ROOM_TOP, 1), 1 / 2.2)); o[i * 4 + 3] = 255; } return o; };
 
-module.exports = { V, ball, flake, FLAKES, room, roomBytes, envDir, ROOMS, ROOM_TOP, PHOTO, fresnel };
+module.exports = { V, flake, FLAKES, room, roomBytes, envDir, ROOMS, ROOM_TOP, fresnel };

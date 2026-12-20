@@ -116,8 +116,7 @@ static float3 photo(texture2d<float> tex, float2 p, float4 extra) {
 // MARK: Cut crystal
 // scripts/trim/crystal.js traced each crystal once, seen straight on. `cut` holds, side by side for
 // each: its facets (normal x and y, how near a facet's edge, cover) and where the light through
-// each point comes from (a direction, and how much of it; grey where it comes off the photo in the
-// ball). Directions have y up and z towards the eye.
+// each point comes from (a direction, and how much of it). Directions have y up and z towards the eye.
 
 /// The light of a room from a direction. `rooms` has one room under another: `row` picks.
 static float3 roomLight(texture2d<float> rooms, float3 d, float row) {

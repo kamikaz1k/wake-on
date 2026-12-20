@@ -8,6 +8,24 @@ import XCTest
 /// the pictures in it instead of the drawn ones.
 @MainActor
 final class StoryTrimTests: XCTestCase {
+    /// Crystals turn slowly: nothing about one jumps between two frames, or it flickers.
+    func testOrnamentsDoNotFlicker() {
+        let months = StoryPicker.months(endingAt: Date()).enumerated().map { m, start in
+            StoryPicker.Month(start: start, candidates: (0..<4).map { StoryPhoto(id: "m\(m)-\($0)", date: start.addingTimeInterval(Double($0) * 86_400)) }, total: 4)
+        }
+        let stage = StoryStage(book: StoryBook(months: months, words: StoryWords()), height: 2.17)
+        func crystals(_ position: Double, _ t: Double) -> [SIMD4<Float>] {
+            stage.draws(at: position, t: t, stir: 0, sinceEnd: 0) { _ in 1 }.map(\.sprite).filter { $0.look.y == StorySprite.Kind.crystal.rawValue }.map(\.extra)
+        }
+        for i in 0..<300 {
+            let t = 40 + Double(i) / 60, sliding = 2 + Double(i) / 3000
+            for (a, b) in [(crystals(2, t), crystals(2, t + 1 / 60)), (crystals(sliding, t), crystals(sliding + 0.0003, t + 1 / 60))] {
+                XCTAssertFalse(a.isEmpty)
+                for (one, next) in zip(a, b) { XCTAssertLessThan(abs(one.x - next.x), 0.02) }
+            }
+        }
+    }
+
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var saving: Bool { env["TRIM_OUT"] != nil }
     private static let phone = 2868.0 / 1320
@@ -69,24 +87,16 @@ final class StoryTrimTests: XCTestCase {
 
     /// Draws a moment of the book; returns its pixels (blue, green, red, alpha) and width.
     private func draw(_ renderer: StoryRenderer, _ book: StoryBook, _ globe: GlobeScene?, at position: Double, t: Double = 43, sinceEnd: Double = -1,
-                      height: Double = StoryTrimTests.phone, blur: Double = 0, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
+                      height: Double = StoryTrimTests.phone, flight: StoryStage.Flight? = nil, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
         let w = saving ? 1320 : 330, h = Int((Double(w) * height).rounded())
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: w, height: h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
-        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: d)), stage = StoryStage(book: book, height: height)
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: d)), stage = StoryStage(book: book, height: height, flight: flight)
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        var draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { renderer.has($0) || $0 == "globe" ? 1 : 0 }
-        // Out of focus, as the stage will ask for ornaments that hang nearer or further.
-        if blur > 0 {
-            for i in draws.indices {
-                let kind = StorySprite.Kind(rawValue: draws[i].sprite.look.y)
-                if kind == .crystal || kind == .flake { draws[i].sprite.clip.x = Float(blur) }
-                if kind == .glint { draws[i].sprite.look.w = Float(blur) }
-            }
-        }
+        let draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { renderer.has($0) || $0 == "globe" ? 1 : 0 }
         let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, 1.0 / 30, 0, globe) }))
         commands.commit()
         commands.waitUntilCompleted()
@@ -118,7 +128,7 @@ final class StoryTrimTests: XCTestCase {
         for style in GlobeStyle.allCases {
             let (renderer, book, globe) = try await ready(style), stage = StoryStage(book: book, height: Self.phone)
             // A plain photo, to find again through the crystal's window.
-            let first = try XCTUnwrap(stage.ornaments(of: book.pages[9], t: 43).first)
+            let first = try XCTUnwrap(stage.ornaments(of: book.pages[9]).first)
             let green = try XCTUnwrap(StoryArt.canvas(64, 64))
             green.setFillColor(red: 0.1, green: 0.8, blue: 0.2, alpha: 1)
             green.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
@@ -134,8 +144,7 @@ final class StoryTrimTests: XCTestCase {
             renderer.set("small-\(first.photo)", kept)
             shot = try draw(renderer, book, globe, at: 10, keep: "\(style)-page")
             _ = try draw(renderer, book, globe, at: 10, t: 44.5, keep: "\(style)-page-later")
-            _ = try draw(renderer, book, globe, at: 10, blur: 0.5, keep: "\(style)-blur-half")
-            _ = try draw(renderer, book, globe, at: 10, blur: 1, keep: "\(style)-blur")
+            for (i, s) in [0.25, 0.5, 0.75].enumerated() { _ = try draw(renderer, book, globe, at: 10, flight: .going(10, 2, after: s), keep: "\(style)-flight-\(i)") }
             _ = try draw(renderer, book, globe, at: 9.5, keep: "\(style)-turning")
             _ = try draw(renderer, book, globe, at: 0, keep: "\(style)-cover")
             _ = try draw(renderer, book, globe, at: 10, height: 16.0 / 9, keep: "\(style)-page-film")
@@ -176,21 +185,28 @@ final class StoryTrimTests: XCTestCase {
     func testOrnamentsDontFlicker() async throws {
         for style in [GlobeStyle.palace, .classic] {
             let (renderer, book, globe) = try await ready(style), stage = StoryStage(book: book, height: Self.phone)
+            // One photo is plain green, so its ornament can be found wherever the page has got to.
+            let first = try XCTUnwrap(stage.ornaments(of: book.pages[9]).first), green = try XCTUnwrap(StoryArt.canvas(64, 64))
+            green.setFillColor(red: 0.1, green: 0.8, blue: 0.2, alpha: 1)
+            green.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+            renderer.set("small-\(first.photo)", green.makeImage())
             let width = saving ? 1320 : 330, slide = max(1, (0.011 * StoryStage.spacing * Double(width)).rounded())
-            for (name, position, step) in [("still", 10.0, 0.0), ("sliding", 9.5, slide / (StoryStage.spacing * Double(width)))] {
+            for (name, position, step) in [("still", 10.0, 0.0), ("sliding", 9.8, slide / (StoryStage.spacing * Double(width)))] {
                 var worst = 0.0
                 for frame in 0..<5 {
                     let t = 43 + Double(frame) / 60, at = position + Double(frame) * step
                     let a = try draw(renderer, book, globe, at: at, t: t, keep: "\(style)-\(name)-\(frame)"), b = try draw(renderer, book, globe, at: at + step, t: t + 1.0 / 60)
-                    for o in stage.ornaments(of: book.pages[9], t: t) {
-                        let x = o.x + (10 - at) * StoryStage.spacing
-                        guard abs(x) + o.r < 0.5 else { continue }
-                        // The photo and the drift under it: round them the glass is clear, and the room behind stays put.
-                        worst = max(worst, change(a, b, x: x, y: o.y + 0.15 * o.r, w: o.r * 0.55, h: o.r * 0.7, within: Int(slide) + 2))
-                    }
+                    var sum = SIMD2<Double>(), n = 0.0
+                    for j in 0..<a.height { for i in 0..<a.width { let p = (j * a.width + i) * 4, g = Int(a.pixels[p + 1])
+                        if g > Int(a.pixels[p]) + 70, g > Int(a.pixels[p + 2]) + 70 { sum += SIMD2(Double(i), Double(j)); n += 1 } } }
+                    XCTAssertGreaterThan(n, 40, "\(style), \(name): the green photo is on the page")
+                    guard n > 40 else { continue }
+                    let x = sum.x / n / Double(a.width) - 0.5, y = (sum.y / n - Double(a.height) / 2) / Double(a.width)
+                    // The photo, the drift under it and the chips up the glass.
+                    worst = max(worst, change(a, b, x: x, y: y + 0.3 * first.r, w: first.r * 0.6, h: first.r * 0.8, within: Int(slide) + 2))
                 }
-                print("ornament change", style, name, worst)
-                XCTAssertLessThan(worst, name == "still" ? 1.5 : 5, "\(style), \(name): an ornament from one frame to the next")
+                // Of 255. Still, nothing but its slow turn; sliding, what a move of whole pixels leaves.
+                XCTAssertLessThan(worst, name == "still" ? 0.6 : 2.5, "\(style), \(name): an ornament from one frame to the next")
             }
         }
     }
@@ -221,12 +237,14 @@ final class StoryTrimTests: XCTestCase {
         for height in [16.0 / 9, Self.phone] {
             let stage = StoryStage(book: book, height: height)
             for t in stride(from: 0.0, to: 20, by: 0.7) {
-                let ornaments = stage.ornaments(of: book.pages[0], t: t)
+                for month in 1...2 {
+                let ornaments = stage.ornaments(of: book.pages[month - 1])
                 XCTAssertEqual(ornaments.count, 4)
-                for flake in stage.flakes(page: 1, t: t) {
-                    XCTAssertLessThan(flake.y + flake.r, -height / 2 + 0.43, "above the globe")
-                    XCTAssertLessThan(abs(flake.x) + flake.r, 0.5)
+                for flake in stage.flakes(page: month, t: t) {
+                    XCTAssertLessThan(flake.y + flake.r, -height / 2 + 0.46, "above the globe")
+                    if flake.depth <= 0 { XCTAssertLessThan(abs(flake.x) + flake.r, 0.5) }
                     for o in ornaments { XCTAssertGreaterThan(hypot(flake.x - o.x, flake.y - o.y), flake.r + o.r, "clear of a photo") }
+                }
                 }
             }
         }

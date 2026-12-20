@@ -71,9 +71,10 @@ struct StoryBookView: View {
     }
 
     private func tap(_ point: CGPoint, in size: CGSize) {
-        guard let (page, photo) = player.ornament(at: point, in: size) else { return player.shake() }
-        words.mains[StoryWords.key(page.start)] = photo
-        player.shake()
+        guard let (page, ornament) = player.ornament(at: point, in: size) else { return player.shake() }
+        guard !player.flying else { return }
+        if !reduceMotion { player.bring(ornament) }
+        words.swap(page, ornament: ornament)
     }
 }
 
@@ -91,6 +92,10 @@ final class StoryPlayer {
     @ObservationIgnored private var endSince: Double?
     @ObservationIgnored private let motion = CMMotionManager()
     @ObservationIgnored private var loading: Task<Void, Never>?
+    /// An ornament on its way into the globe. The book stays as it was until it gets there.
+    private struct Trip { var page: Int, ornament: Int, photo: String? = nil, next: StoryBook? = nil, left: Double, arrived: Double? = nil }
+    @ObservationIgnored private var trip: Trip?
+    var flying: Bool { trip != nil }
     private(set) var page = 0
     /// The last page is out in the snow, whatever the globe stands on.
     var atEnd: Bool { book.map { page == $0.count - 1 } ?? false }
@@ -111,8 +116,17 @@ final class StoryPlayer {
         await renderer?.prepare(book)
     }
 
+    /// Sends an ornament of this page to the globe; `change` then says what the book becomes.
+    func bring(_ ornament: Int) { trip = Trip(page: page, ornament: ornament, left: CACurrentMediaTime()) }
+
     func change(to book: StoryBook) {
-        self.book = book
+        if trip != nil, trip?.next == nil, book.pages.indices.contains(page - 1) {
+            trip?.next = book
+            trip?.photo = book.pages[page - 1].main
+        } else {
+            trip = nil
+            self.book = book
+        }
         renderer?.words(book)
         loading?.cancel()
         loading = Task { await renderer?.prepare(book) }
@@ -157,15 +171,38 @@ final class StoryPlayer {
         }
     }
 
-    func ornament(at point: CGPoint, in size: CGSize) -> (StoryPage, String)? {
+    /// Where the ornament in the air is now. Changes the book when it's in the globe.
+    private func flight(_ now: Double) -> StoryStage.Flight? {
+        guard let trip else { return nil }
+        if let arrived = trip.arrived {
+            guard now - arrived < StoryStage.Flight.back else { self.trip = nil; return nil }
+            return .returning(trip.page, trip.ornament, after: now - arrived)
+        }
+        let s = now - trip.left
+        // A photo still coming from iCloud is waited for, but not for ever.
+        if s >= StoryStage.Flight.there, let next = trip.next, let photo = trip.photo, s > 12 || renderer?.stands(photo) == true {
+            book = next
+            self.trip?.arrived = now
+            stir = 1
+            renderer?.shake(after: StoryStage.Flight.back)   // once the other one is on its thread
+            return .returning(trip.page, trip.ornament, after: 0)
+        }
+        return .going(trip.page, trip.ornament, after: s)
+    }
+
+    /// The page in view, and which of its ornaments is there, the nearest first.
+    func ornament(at point: CGPoint, in size: CGSize) -> (StoryPage, Int)? {
         guard let book, page > 0, page < book.count - 1 else { return nil }
         let stage = StoryStage(book: book, height: size.height / size.width), shown = book.pages[page - 1]
         let x = point.x / size.width - 0.5, y = (point.y - size.height / 2) / size.width
-        return stage.ornaments(of: shown, t: last ?? 0).first { hypot($0.x - x, $0.y - y) < $0.r * 1.15 }.map { (shown, $0.photo) }
+        // A small one is as easy to tap as the rest.
+        return stage.ornaments(of: shown).enumerated().sorted { $0.element.depth > $1.element.depth }
+            .first { hypot($0.element.x - x, $0.element.y - y) < max($0.element.r * 1.15, 0.085) }.map { (shown, $0.offset) }
     }
 
     /// `still` (Reduce Motion): nothing falls or sways, and pages change at once.
     func draw(to pass: MTLRenderPassDescriptor, now: Double, height: Double, still: Bool) -> MTLCommandBuffer? {
+        let flight = flight(now)
         guard let book, let renderer else { return nil }
         let dt = min(max(now - (last ?? now), 0), 0.1), before = position
         last = still ? 0 : now
@@ -185,7 +222,7 @@ final class StoryPlayer {
         let atEnd = position > Double(book.count) - 1.5
         endSince = atEnd ? (endSince ?? now) : nil
         if grabbed != nil, dt > 0 { speed = min(max((position - before) / dt, -3), 3) }
-        let stage = StoryStage(book: book, height: height)
+        let stage = StoryStage(book: book, height: height, flight: still ? nil : flight)
         let draws = stage.draws(at: position, t: still ? 0 : now.truncatingRemainder(dividingBy: 10_000), stir: still ? 0 : stir,
                                 sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) }
         return renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, still ? 0 : dt, now, nil) })

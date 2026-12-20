@@ -3,7 +3,8 @@ import Metal
 
 /// The book's trim, made ahead of time by scripts/trim (Resources/Globes/trim.globe): the fir
 /// garland and the tree's page as Blender drew them, with their lights apart so they can come on,
-/// and cut crystal traced into tables the shader looks things up in.
+/// the blown-glass ornament a photo hangs in, and cut crystal (the snowflakes and the star)
+/// traced into tables the shader looks things up in.
 enum StoryTrim {
     /// The pictures `StoryRenderer` draws by these names. Slow: call it off the main thread.
     static func textures(device: MTLDevice) throws -> [String: MTLTexture] {

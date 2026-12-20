@@ -61,13 +61,50 @@ final class StoryBookTests: XCTestCase {
     func testOrnamentsHangOnThePage() {
         let book = StoryBook(months: months(), words: StoryWords())
         for height in [16.0 / 9, 2868.0 / 1320] {
-            let places = StoryStage(book: book, height: height).ornaments(of: book.pages[0], t: 3)
-            XCTAssertEqual(places.map(\.photo), Array(book.pages[0].photos.dropFirst()))
+            for page in book.pages {
+            let places = StoryStage(book: book, height: height).ornaments(of: page)
+            XCTAssertEqual(places.map(\.photo), Array(page.photos.dropFirst()))
+            XCTAssertEqual(Set(places.map(\.depth)), [-1, 0, 1], "not all in one plane")
             for p in places {
                 XCTAssertLessThan(abs(p.x) + p.r, 0.5)
                 XCTAssertGreaterThan(hypot(p.x - StoryStage.globe.x, p.y - StoryStage.globe.y), StoryStage.globe.r * 0.9)
             }
+            }
         }
+    }
+
+    /// Tapping an ornament swaps it with the globe's photo; the others stay where they hang.
+    func testAnOrnamentChangesPlacesWithTheGlobe() throws {
+        var words = StoryWords()
+        func page() -> StoryPage { StoryBook(months: months(), words: words).pages[3] }
+        let start = page().photos
+        words.swap(page(), ornament: 1)
+        XCTAssertEqual(page().photos, [start[2], start[1], start[0], start[3], start[4]])
+        words.swap(page(), ornament: 3)
+        XCTAssertEqual(page().photos, [start[4], start[1], start[0], start[3], start[2]])
+        XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: JSONEncoder().encode(words)), words)
+        // Photos that aren't the month's any more don't come back.
+        words.orders[StoryWords.key(page().start)]?[2] = "gone"
+        XCTAssertEqual(Set(page().photos), Set(start))
+        XCTAssertEqual(page().main, start[4])
+    }
+
+    /// It leaves its thread, vanishes in the globe's snow, and the other one comes out where it went in.
+    func testTheFlightIntoTheGlobe() {
+        let book = StoryBook(months: months(), words: StoryWords())
+        typealias Flight = StoryStage.Flight
+        let start = Flight.going(4, 1, after: 0), there = Flight.going(4, 1, after: Flight.there), back = Flight.returning(4, 1, after: 0)
+        XCTAssertEqual(start, Flight(page: 4, ornament: 1))
+        XCTAssertEqual(there, Flight(page: 4, ornament: 1, away: 1, alpha: 0, mist: 1))
+        XCTAssertEqual(back, there, "nothing jumps when the photo changes")
+        XCTAssertEqual(Flight.returning(4, 1, after: Flight.back), start, "nor when it's back")
+        func crystals(_ flight: Flight?) -> [SIMD4<Float>] {
+            StoryStage(book: book, height: 2.17, flight: flight).draws(at: 4, t: 9, stir: 0, sinceEnd: 0) { _ in 1 }.map(\.sprite)
+                .filter { $0.look.y == StorySprite.Kind.crystal.rawValue && abs($0.place.x) < 0.5 }.map(\.place).sorted { $0.x < $1.x }
+        }
+        for (a, b) in zip(crystals(nil), crystals(start)) { XCTAssertLessThan(simd_distance(a, b), 1e-5) }
+        XCTAssertNotNil(crystals(there).first { abs($0.x) < 0.001 && $0.z > 0.3 }, "as large as the globe, in its middle")
+        XCTAssertEqual(StoryStage(book: book, height: 2.17, flight: there).moment(at: 4)?.turn.clear, 0)
     }
 
     /// An iPhone's GPU takes as long as it's given, so its time alone must not cost detail.
@@ -105,6 +142,29 @@ final class StoryBookTests: XCTestCase {
         XCTAssertEqual(row[0].alpha, 0)
         XCTAssertEqual(row[200].alpha, 255)
         XCTAssertGreaterThan(row.filter { (30...225).contains($0.alpha) }.count, 1, "soft, not a staircase")
+    }
+
+    /// Someone sliced by the photo's top or side would stand in the globe with a straight edge.
+    func testPeopleCutOffByThePhotoAreNoticed() throws {
+        func people(_ rect: CGRect) throws -> Bool {
+            let canvas = try XCTUnwrap(StoryArt.canvas(512, 512))
+            canvas.setFillColor(UIColor.red.cgColor)
+            canvas.fillEllipse(in: rect)   // y up
+            return StoryArt.cutOff(try XCTUnwrap(canvas.makeImage()))
+        }
+        XCTAssertFalse(try people(CGRect(x: 100, y: -200, width: 300, height: 600)), "cut by the bottom only: that's under the snow")
+        XCTAssertTrue(try people(CGRect(x: 100, y: 100, width: 300, height: 600)), "top")
+        XCTAssertTrue(try people(CGRect(x: -150, y: 100, width: 300, height: 300)), "left")
+        XCTAssertTrue(try people(CGRect(x: 350, y: 100, width: 300, height: 300)), "right")
+        // It looks further out in steps, stays in the photo, and stops at its edge.
+        let size = CGSize(width: 1200, height: 1800)
+        var crop = CGRect(x: 0, y: 1200, width: 600, height: 600), steps = 0
+        while let more = StoryArt.wider(crop, in: size) {
+            XCTAssertTrue(CGRect(origin: .zero, size: size).contains(more))
+            (crop, steps) = (more, steps + 1)
+        }
+        XCTAssertEqual(crop.width, 1200)
+        XCTAssertEqual(steps, 3)
     }
 
     @MainActor

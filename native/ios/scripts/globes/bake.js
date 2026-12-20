@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /* Bakes the four snow globe designs into Resources/Globes/<id>.globe for GlobeStyle.swift: relief,
    colours and materials of the base, the blank name plate, feet, the room's reflections and
-   out-of-focus background, the light the ball throws on the table, and the numbers. Also the trees
-   and the lamp that stand inside (theatre.globe).
+   out-of-focus background, the light the ball throws on the table, and the numbers. The trees
+   and the lamp that stand inside (theatre.globe) are Blender's: scripts/trim/theatre.js and pack.js.
      node bake.js            needs Playwright (PLAYWRIGHT=<folder of the module>) and its Chromium
    The designs are drawn by src/ (a WebGL page). The live glass, snow and table are in GlobeShaders.metal.
    File: UInt32 length of the JSON, the JSON, then raw-deflated parts the JSON lists. */
@@ -76,14 +76,5 @@ function bakeDesign(index) {
     const json = Buffer.from(JSON.stringify(info)), head = Buffer.alloc(4); head.writeUInt32LE(json.length); fs.writeFileSync(path.join(out, id + '.globe'), Buffer.concat([head, json, ...blobs]));
   };
   for (let i = 0; i < 4; i++) { const d = await page.evaluate(bakeDesign, i); write(d.info.id, d); }
-  write('theatre', await page.evaluate(() => {
-    const G = window.__globe.G, t = G.theatreLayers(), parts = {}, info = { layers: [], lights: t.lights };
-    const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
-    for (const L of t.layers) { info.layers.push({ name: L.name, z: L.z, rect: [L.x0, L.y0, L.w, L.h], thick: L.thick, tops: L.tops });
-      for (const [k, cv] of [['', L.color], ['Glow', L.glow]]) { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data, o = new Uint8Array(d.length); /* premultiplied */
-        for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; for (let c = 0; c < 3; c++) o[i + c] = Math.round(d[i + c] * a); o[i + 3] = d[i + 3]; }
-        parts[L.name + k] = { data: b64(o), w: cv.width, h: cv.height }; } }
-    return { info, parts };
-  }));
   await browser.close();
 })();

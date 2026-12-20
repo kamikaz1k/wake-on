@@ -35,7 +35,9 @@ struct StoryBook: Equatable {
             let key = StoryWords.key(month.start)
             let main = words.mains[key].flatMap { best.contains($0) ? $0 : nil } ?? first
             let number = Calendar.current.component(.month, from: month.start)
-            return StoryPage(month: number, start: month.start, photos: [main] + best.filter { $0 != main },
+            // Where each photo hangs, if they've been swapped about.
+            let hung = words.orders[key].flatMap { $0.first == main && $0.count == best.count && Set($0) == Set(best) ? $0 : nil }
+            return StoryPage(month: number, start: month.start, photos: hung ?? [main] + best.filter { $0 != main },
                              line: words.lines[key] ?? StoryWords.lines[number - 1])
         }
     }
@@ -50,6 +52,8 @@ struct StoryWords: Codable, Equatable {
     /// By `key`.
     var lines: [String: String] = [:]
     var mains: [String: String] = [:]
+    /// A month's photos after swapping some into the globe: that one, then the ornaments in their places.
+    var orders: [String: [String]] = [:]
     var style = GlobeStyle.ormolu
 
     static let lines = [
@@ -67,6 +71,15 @@ struct StoryWords: Codable, Equatable {
         "And here we are. Home is wherever you are.",
     ]
 
+    /// Puts a page's ornament in the globe, and hangs what was in the globe in its place.
+    mutating func swap(_ page: StoryPage, ornament: Int) {
+        guard page.photos.indices.contains(ornament + 1) else { return }
+        var photos = page.photos
+        photos.swapAt(0, ornament + 1)
+        mains[Self.key(page.start)] = photos[0]
+        orders[Self.key(page.start)] = photos
+    }
+
     static func key(_ month: Date) -> String {
         let c = Calendar.current.dateComponents([.year, .month], from: month)
         return String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
@@ -82,6 +95,7 @@ struct StoryWords: Codable, Equatable {
         letter = try c.decodeIfPresent(String.self, forKey: .letter) ?? letter
         lines = try c.decodeIfPresent([String: String].self, forKey: .lines) ?? lines
         mains = try c.decodeIfPresent([String: String].self, forKey: .mains) ?? mains
+        orders = try c.decodeIfPresent([String: [String]].self, forKey: .orders) ?? orders
         style = (try? c.decodeIfPresent(GlobeStyle.self, forKey: .style)) ?? style
     }
 
