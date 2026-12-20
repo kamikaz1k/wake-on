@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* Packs the storybook's trim into Resources/Globes/trim.globe, the same kind of file as the
    globes (UInt32 length of the JSON, the JSON, raw-deflated parts): the garland and the tree's
-   page as Blender drew them (garland.js, tree.js), the glass ornament (ornament.js), the crystals
+   page as Blender drew them (garland.js, tree.js), the five ornaments (ornaments.js), the crystals
    (crystal.js) and the rooms' light. And theatre.globe: what stands inside every globe (theatre.js).
      node pack.js <folder of renders, with g, t, o and i inside>
    Photographs go in as JPEG, deflated like the rest so one reader does. */
@@ -55,11 +55,33 @@ const r = f => path.join(renders, f);
   const l = lights(['a', 'b', 'c'].map(k => r(`t/tree-light-${k}.png`)), 720, 1.3, 5); put('sceneLights', l.data, l.w, l.h);
   const s = lights([r('t/tree-star.png')], 720, 0.55, 9); put('sceneStar', s.data, s.w, s.h); }
 
-// The ornament a photo hangs in, with a gold ring and tag and with silver ones, side by side:
-// colour over black and how much of it there is, as the garland.
-{ const sides = ['gold', 'silver'].map(k => pixels(r(`o/ornament-${k}.png`), 440)), w = 880, h = sides[0].h, rgb = Buffer.alloc(w * h * 3), alpha = Buffer.alloc(w * h);
-  sides.forEach((g, k) => { for (let y = 0; y < h; y++) for (let x = 0; x < 440; x++) { const i = y * 440 + x, o = y * w + k * 440 + x, a = g.data[i * 4 + 3]; alpha[o] = a; for (let c = 0; c < 3; c++) rgb[o * 3 + c] = Math.round(g.data[i * 4 + c] * a / 255); } });
-  put('ornament', jpeg(rgb, w, h, 3), w, h); put('ornamentAlpha', alpha, w, h); }
+// The five ornaments a photo hangs in (ornaments.js), one under another. Across: with gold metal,
+// with silver (colour over black, and how much of it there is, as the garland), and a third tile
+// that holds, in red, the light that falls on the print (the pale print less the black one, so
+// that 0.8 is a print as bright as the photo, up to 1.25), and for the cut crystal, in green and
+// blue, which way each facet faces.
+{ const TW = 528, TH = 672, names = ['glass', 'crystal', 'medallion', 'jewelled', 'silvered'], w = TW * 3, h = TH * names.length, rgb = Buffer.alloc(w * h * 3), alpha = Buffer.alloc(w * h);
+  const unSRGB = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); };
+  names.forEach((name, row) => {
+    const gold = pixels(r(`o/${name}-gold.png`), TW), silver = pixels(r(`o/${name}-silver.png`), TW), white = pixels(r(`o/${name}-white.png`), TW);
+    const normal = name === 'crystal' ? pixels(r('o/crystal-normal.png'), TW) : null, light = new Float32Array(TW * TH), lit = [];
+    for (let i = 0; i < TW * TH; i++) { let d = 0; for (let c = 0; c < 3; c++) d += white.data[i * 4 + c] * white.data[i * 4 + 3] - gold.data[i * 4 + c] * gold.data[i * 4 + 3]; light[i] = Math.max(d / (3 * 255 * 255), 0); if (light[i] > 0.15) lit.push(light[i]); }
+    lit.sort((a, b) => a - b); const gain = 0.8 / (lit[Math.floor(lit.length * 0.7)] || 1);
+    for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+      const i = y * TW + x, at = k => (row * TH + y) * w + k * TW + x;
+      // From the ball's middle, in radii, y up.
+      const qx = (x + 0.5) / TW * 2.2 - 1.1, qy = 1.7 - (y + 0.5) / TH * 2.8, facet = normal && normal.data[i * 4 + 3] > 128 && qy < 0.875 && Math.hypot(qx, qy) < 1.02;
+      [gold, silver].forEach((g, k) => { let a = g.data[i * 4 + 3];
+        // Cut crystal is never quite clear: it's thick.
+        const body = facet ? Math.max(a, 150) : a;
+        alpha[at(k)] = body; for (let c = 0; c < 3; c++) rgb[at(k) * 3 + c] = Math.round(g.data[i * 4 + c] * a / 255); });
+      alpha[at(2)] = 255; rgb[at(2) * 3] = Math.round(255 * Math.min(light[i] * gain, 1.25) / 1.25);
+      if (facet) { rgb[at(2) * 3 + 1] = Math.round(255 * unSRGB(normal.data[i * 4])); rgb[at(2) * 3 + 2] = Math.round(255 * unSRGB(normal.data[i * 4 + 2])); }
+    }
+    console.log(' ', name, 'print gain', gain.toFixed(2));
+  });
+  put('ornament', jpeg(rgb, w, h, 3), w, h); put('ornamentAlpha', alpha, w, h);
+  console.log('StoryStage: eye', fs.readFileSync(path.join(__dirname, 'ornaments.json'), 'utf8')); }
 
 // The crystals: for each snowflake and the tree's star, a tile of facets (normal x, y, edge,
 // cover) and beside it a tile of where light comes from (direction x, y, z and how much).

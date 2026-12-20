@@ -204,7 +204,7 @@ struct StoryStage {
         for (i, ornament) in ornaments(of: page).enumerated().sorted(by: { $0.element.depth < $1.element.depth }) where (ornament.depth < 0) == behind {
             if let flight, flight.page == index, flight.ornament == i { continue }
             let px = Self.across(x, ornament.depth) + ornament.x
-            thread(from: (px, ornament.hook), to: (px, ornament.y - ornament.r * Self.eye), blur: ornament.blur * ornament.r * Self.reach, into: &out)
+            thread(from: (px, ornament.hook), to: (px, ornament.y - ornament.r * Self.eye(book.design(ornament.photo))), blur: ornament.blur * ornament.r * Self.reach, into: &out)
             bauble(ornament.photo, px, ornament.y, ornament.r, t: t, shown: shown, into: &out, blur: ornament.blur)
         }
     }
@@ -218,7 +218,7 @@ struct StoryStage {
         // It drops a little as it comes free, so its way is a curve.
         let px = from + (x + globe.x - from) * u, py = o.y + (globe.y - o.y) * u + 0.07 * sin(.pi * u), r = o.r + (globe.r * 0.9 - o.r) * u
         let tied = max(0, 1 - u * 12)
-        if tied > 0 { thread(from: (px, o.hook), to: (px, py - r * Self.eye), blur: o.blur * o.r * Self.reach, alpha: tied, into: &out) }
+        if tied > 0 { thread(from: (px, o.hook), to: (px, py - r * Self.eye(book.design(o.photo))), blur: o.blur * o.r * Self.reach, alpha: tied, into: &out) }
         bauble(o.photo, px, py, r, t: t, shown: shown, into: &out, blur: o.blur * max(0, 1 - u * 2.5), alpha: flight.alpha)
     }
 
@@ -227,6 +227,15 @@ struct StoryStage {
     private static func across(_ x: Double, _ depth: Double) -> Double { x * (1 + 0.3 * depth) }
     /// From an ornament's middle up to where its thread ties on, in radii.
     static let eye = 1.55
+    /// The same for one design: the top of its ring.
+    static func eye(_ design: OrnamentDesign) -> Double {
+        switch design {
+        case .glass, .medallion: 1.53
+        case .crystal: 1.37
+        case .jewelled: 1.275
+        case .silvered: 1.39
+        }
+    }
     /// How much larger a sprite is than what's on it, to spread into when it's out of focus, and how
     /// far a point spreads at most, in radii. As in the shader.
     static let room = 1.2, reach = 0.2
@@ -319,7 +328,7 @@ struct StoryStage {
         let night = GlobeStyle.classic
         for (i, (page, hook)) in zip(book.pages, Self.treeSpots).enumerated() {
             let r = 0.054, px = x + hook.0, py = down + hook.1 + 0.012 + r * (Self.eye + 0.1)
-            thread(from: (px, down + hook.1), to: (px, py - r * Self.eye), into: &out)
+            thread(from: (px, down + hook.1), to: (px, py - r * Self.eye(book.design(page.main))), into: &out)
             // It hangs among the boughs: they're a little darker behind it.
             out.append(sprite(.shadow, px + r * 0.2, py + r * 0.3, r * 1.5, r * 1.5, alpha: 0.75, color: SIMD3(0.0, 0.01, 0.01)))
             bauble(page.main, px, py, r, t: t + Double(i) * 7, shown: shown, into: &out, style: night, lit: on)
@@ -422,34 +431,37 @@ struct StoryStage {
         }
     }
 
-    /// A photo in a ball of thin blown glass: a ring and a tag with the year on its neck, a drift
-    /// of crystal chips in the bottom. `r`: the ball's radius; the ring is `eye` radii above its
-    /// middle. `style`: whose light it's in. `lit`: 0…1, how much the tree's lights add.
-    /// `blur`: 0 in focus … 1, when every point of it is a disc `reach` of `r` in radius. It turns a
-    /// little on its thread, slowly; what it looks like is seeded by the photo, never by where
-    /// it is, so nothing changes from frame to frame.
+    /// A photo in one of five ornaments, baked by scripts/trim/ornaments.js. `r`: the ball's
+    /// radius; the ring its thread ties to is `eye(design)` radii above its middle. `style`: whose
+    /// light it's in. `lit`: 0…1, how much the tree's lights add. `blur`: 0 in focus … 1, when
+    /// every point of it is a disc `reach` of `r` in radius. It turns a little on its thread,
+    /// slowly; what it looks like is seeded by the photo, never by where it is, so nothing
+    /// changes from frame to frame.
     private func bauble(_ photo: String, _ x: Double, _ y: Double, _ r: Double, t: Double, shown: (String) -> Double,
                         into out: inout [StoryDraw], dim: Double = 1, style: GlobeStyle? = nil, lit: Double = 0, blur: Double = 0, alpha: Double = 1, design: OrnamentDesign? = nil) {
         let design = design ?? book.design(photo)
         let key = "small-\(photo)", style = style ?? book.style
         let seed = Self.hash(Double(photo.utf8.reduce(0) { ($0 * 31 + Int($1)) % 9973 }))
-        // The picture is taller than the ball, by its neck and ring; a little larger still, since
-        // it spreads when it's out of focus.
+        // The picture is taller than the ball, by its neck or cap and its ring; a little larger
+        // still, since it spreads when it's out of focus.
         var ball = sprite(.crystal, x, y - 0.3 * r, r * 1.1 * Self.room, r * 1.4 * Self.room, alpha: alpha, color: style.trim.light * Float(dim), texture: key, param: shown(key),
                           extra: SIMD4(Float(style.veil), Float(0.3 * sin(t * 0.27 + seed * 40)), style.gilt ? 1 : 0, Float(lit)))
         ball.sprite.color.w = Float(dim)
-        ball.sprite.clip.x = Float(blur)
+        ball.sprite.clip = SIMD4(Float(blur), Float(OrnamentDesign.allCases.firstIndex(of: design) ?? 0), 0, Float(style.room))
         out.append(ball)
-        // The year, engraved on the tag; too fine to be seen out of focus.
-        out.append(sprite(.picture, x + 0.2 * r, y - 1.175 * r, r * 0.30, r * 0.06, alpha: shown("plate-year") * dim * alpha * max(0, 1 - 3 * blur),
-                          color: Self.rgb(style.gilt ? 0x6B4A16 : 0x4E5560), texture: "plate-year", param: 1, turn: 0.32))
-        // Now and then, for about a second, a chip or the glass catches a lamp. Rarely: each ball
+        // Now and then, for about a second, a stone or the glass catches a lamp. Rarely: each
         // has its own slow beat, so a page shows one at a time, or none.
         let beat = 13 + 8 * seed, phase = (t + seed * 97).truncatingRemainder(dividingBy: beat)
         // Not as it comes up close, on its way into the globe: there it would be a floodlight.
         guard phase < 1.2, r < 0.15 else { return }
-        let which = Self.hash(seed * 7 + ((t + seed * 97) / beat).rounded(.down)), flash = pow(sin(.pi * phase / 1.2), 2)
-        let spot = which < 0.5 ? (-0.42 + 0.5 * which, 0.66) : (-0.36, -0.50)
+        let which = Self.hash(seed * 7 + ((t + seed * 97) / beat).rounded(.down)), flash = pow(sin(.pi * phase / 1.2), 2), angle = 2 * .pi * which
+        // Where it can: the chips or the glass's shoulder, a facet, a stone of the ring, the silver.
+        let spot: (Double, Double) = switch design {
+        case .glass, .medallion: which < 0.5 ? (-0.42 + 0.5 * which, 0.72) : (-0.36, -0.50)
+        case .crystal: (0.84 * cos(angle), 0.84 * sin(angle))
+        case .jewelled: (0.872 * cos(angle), 0.872 * sin(angle))
+        case .silvered: (-0.45 - 0.2 * which, -0.55 + 0.2 * which)
+        }
         out.append(sprite(.glint, x + spot.0 * r, y + spot.1 * r, r * 0.42, r * 0.42, alpha: 0.75 * flash * dim * alpha, color: SIMD3(1, 0.97, 0.9), param: blur))
     }
 

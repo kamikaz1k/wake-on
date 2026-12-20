@@ -70,10 +70,12 @@ final class StoryTrimTests: XCTestCase {
     }
 
     /// A renderer with the book's trim and pictures hung in its ornaments.
-    private func ready(_ style: GlobeStyle) async throws -> (StoryRenderer, StoryBook, GlobeScene?) {
+    /// `design`: every photo hangs in this one; nil, a mix.
+    private func ready(_ style: GlobeStyle, design: OrnamentDesign? = nil) async throws -> (StoryRenderer, StoryBook, GlobeScene?) {
         let renderer = try XCTUnwrap(StoryRenderer())
         var words = StoryWords()
         words.style = style
+        words.hangAll(in: design)
         let book = StoryBook(months: months(), words: words)
         await renderer.prepare(book)
         XCTAssertTrue(renderer.has("garland") && renderer.has("scene") && renderer.has("crystal"), "trim.globe is in the app")
@@ -144,7 +146,17 @@ final class StoryTrimTests: XCTestCase {
             renderer.set("small-\(first.photo)", kept)
             shot = try draw(renderer, book, globe, at: 10, keep: "\(style)-page")
             _ = try draw(renderer, book, globe, at: 10, t: 44.5, keep: "\(style)-page-later")
-            for (i, s) in [0.25, 0.5, 0.75].enumerated() { _ = try draw(renderer, book, globe, at: 10, flight: .going(10, 2, after: s), keep: "\(style)-flight-\(i)") }
+            if saving, style == .ormolu || style == .delft {
+                // Each design by itself: half way up to the globe, and as the sheet shows it to choose by.
+                for design in OrnamentDesign.allCases {
+                    let (one, all, _) = try await ready(style, design: design)
+                    _ = try draw(one, all, globe, at: 10, flight: .going(10, 0, after: 0.5), keep: "\(style)-flight-\(design)")
+                    _ = try draw(one, all, globe, at: 10, keep: "\(style)-all-\(design)")
+                    if let folder = env["TRIM_OUT"], let sample = await one.sample(all.pages[9].photos[1], in: design, of: all, side: 600) {
+                        try UIImage(cgImage: sample).pngData()?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("sample-\(style)-\(design).png"))
+                    }
+                }
+            }
             _ = try draw(renderer, book, globe, at: 9.5, keep: "\(style)-turning")
             _ = try draw(renderer, book, globe, at: 0, keep: "\(style)-cover")
             _ = try draw(renderer, book, globe, at: 10, height: 16.0 / 9, keep: "\(style)-page-film")
@@ -183,8 +195,9 @@ final class StoryTrimTests: XCTestCase {
     /// Nothing shimmers. A sixtieth of a second on, an ornament looks as it did, hanging still
     /// or sliding with the page: what it looks like must never depend on where it is.
     func testOrnamentsDontFlicker() async throws {
-        for style in [GlobeStyle.palace, .classic] {
-            let (renderer, book, globe) = try await ready(style), stage = StoryStage(book: book, height: Self.phone)
+        for (n, design) in OrnamentDesign.allCases.enumerated() {
+            let style = n % 2 == 0 ? GlobeStyle.palace : .classic
+            let (renderer, book, globe) = try await ready(style, design: design), stage = StoryStage(book: book, height: Self.phone)
             // One photo is plain green, so its ornament can be found wherever the page has got to.
             let first = try XCTUnwrap(stage.ornaments(of: book.pages[9]).first), green = try XCTUnwrap(StoryArt.canvas(64, 64))
             green.setFillColor(red: 0.1, green: 0.8, blue: 0.2, alpha: 1)
@@ -195,18 +208,19 @@ final class StoryTrimTests: XCTestCase {
                 var worst = 0.0
                 for frame in 0..<5 {
                     let t = 43 + Double(frame) / 60, at = position + Double(frame) * step
-                    let a = try draw(renderer, book, globe, at: at, t: t, keep: "\(style)-\(name)-\(frame)"), b = try draw(renderer, book, globe, at: at + step, t: t + 1.0 / 60)
+                    let a = try draw(renderer, book, globe, at: at, t: t, keep: "\(design)-\(name)-\(frame)"), b = try draw(renderer, book, globe, at: at + step, t: t + 1.0 / 60)
                     var sum = SIMD2<Double>(), n = 0.0
                     for j in 0..<a.height { for i in 0..<a.width { let p = (j * a.width + i) * 4, g = Int(a.pixels[p + 1])
                         if g > Int(a.pixels[p]) + 70, g > Int(a.pixels[p + 2]) + 70 { sum += SIMD2(Double(i), Double(j)); n += 1 } } }
-                    XCTAssertGreaterThan(n, 40, "\(style), \(name): the green photo is on the page")
+                    XCTAssertGreaterThan(n, 40, "\(design), \(name): the green photo is on the page")
                     guard n > 40 else { continue }
                     let x = sum.x / n / Double(a.width) - 0.5, y = (sum.y / n - Double(a.height) / 2) / Double(a.width)
                     // The photo, the drift under it and the chips up the glass.
                     worst = max(worst, change(a, b, x: x, y: y + 0.3 * first.r, w: first.r * 0.6, h: first.r * 0.8, within: Int(slide) + 2))
                 }
                 // Of 255. Still, nothing but its slow turn; sliding, what a move of whole pixels leaves.
-                XCTAssertLessThan(worst, name == "still" ? 0.6 : 2.5, "\(style), \(name): an ornament from one frame to the next")
+                print("ornament change", design, name, worst)
+                XCTAssertLessThan(worst, name == "still" ? 0.6 : 2.5, "\(design), \(name): an ornament from one frame to the next")
             }
         }
     }
