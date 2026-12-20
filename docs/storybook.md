@@ -44,6 +44,11 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    (`native/ios/scripts/globes/bake.js`) into `Resources/Globes`, 9.4 MB in all. On screen the
    detail follows what the GPU manages (`story_globe` in the app log). The monthly weather is only
    in Winter Hills.
+   **Ornaments (built):** they hang still and only turn slowly (swinging looked cheap), at
+   different depths: two in focus under the garland, one close to the reader, one behind it. Near
+   ones pass faster when the page turns. Tapped, an ornament flies into the globe behind the
+   snow, and the globe's photo comes out and takes its place (`StoryStage.Flight`,
+   `StoryWords.swap`); the globe shakes once that one is back on its thread.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
    `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (2.0 MB), and loaded by
    `StoryTrim`. The same ones are used in every style, Winter Hills included.
@@ -61,7 +66,7 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    - *Snowflakes* are four designs of cut stones traced the same way. They hang from the garland
      between the photos and on the tree, turn on their threads, and can't be tapped.
    - *Each room's light* is a small picture of every direction (`ROOMS` in `crystal.js`: colours,
-     a window, lamps). Crystal mirrors and bends it, so it sparkles as it swings and belongs to the
+     a window, lamps). Crystal mirrors and bends it, so it sparkles as it turns and belongs to the
      room; the garland takes the room's colour (`GlobeStyle.trim`) and throws a shadow on the wall.
 4. **Words (built).** Every line can be edited; until then it uses `StoryWords.lines`, which claim
    nothing about what happened. "Help Me Write" turns typed notes into a line with Apple's model on

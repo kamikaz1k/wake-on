@@ -128,7 +128,7 @@ final class StoryTrimTests: XCTestCase {
         for style in GlobeStyle.allCases {
             let (renderer, book, globe) = try await ready(style), stage = StoryStage(book: book, height: Self.phone)
             // A plain photo, to find again through the crystal's window.
-            let first = try XCTUnwrap(stage.ornaments(of: book.pages[9], t: 43).first)
+            let first = try XCTUnwrap(stage.ornaments(of: book.pages[9]).first)
             let green = try XCTUnwrap(StoryArt.canvas(64, 64))
             green.setFillColor(red: 0.1, green: 0.8, blue: 0.2, alpha: 1)
             green.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
@@ -185,12 +185,14 @@ final class StoryTrimTests: XCTestCase {
         for height in [16.0 / 9, Self.phone] {
             let stage = StoryStage(book: book, height: height)
             for t in stride(from: 0.0, to: 20, by: 0.7) {
-                let ornaments = stage.ornaments(of: book.pages[0], t: t)
+                for month in 1...2 {
+                let ornaments = stage.ornaments(of: book.pages[month - 1])
                 XCTAssertEqual(ornaments.count, 4)
-                for flake in stage.flakes(page: 1, t: t) {
-                    XCTAssertLessThan(flake.y + flake.r, -height / 2 + 0.43, "above the globe")
-                    XCTAssertLessThan(abs(flake.x) + flake.r, 0.5)
+                for flake in stage.flakes(page: month, t: t) {
+                    XCTAssertLessThan(flake.y + flake.r, -height / 2 + 0.46, "above the globe")
+                    if flake.depth <= 0 { XCTAssertLessThan(abs(flake.x) + flake.r, 0.5) }
                     for o in ornaments { XCTAssertGreaterThan(hypot(flake.x - o.x, flake.y - o.y), flake.r + o.r, "clear of a photo") }
+                }
                 }
             }
         }
