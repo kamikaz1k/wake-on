@@ -200,7 +200,9 @@ struct StoryBookView: View {
         // Lifted after holding one.
         guard Date().timeIntervalSince(heldAt) > 1.5 else { return }
         guard let (page, ornament) = player.ornament(at: point, in: size) else { return player.shake() }
-        guard !player.flying else { return }
+        // Under a sheet nothing trades places. The ornaments' one takes the one that's tapped.
+        if choosing { return hold(ornament, of: page) }
+        guard !player.flying, !covering, !styling else { return }
         StoryTips.play.invalidate(reason: .actionPerformed)
         if !reduceMotion { player.bring(ornament, of: page) }
         let book = book
