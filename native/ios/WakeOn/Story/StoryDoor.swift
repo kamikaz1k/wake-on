@@ -164,6 +164,7 @@ private struct StoryWelcome: View {
     @ObservedObject private var scanner = StoryScanner.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.dynamicTypeSize) private var large
     @State private var style = StoryWords.load().style
 
     var body: some View {
@@ -180,13 +181,15 @@ private struct StoryWelcome: View {
                         Text(detail).foregroundStyle(.white.opacity(0.85))
                     }
                     .multilineTextAlignment(.center)
+                    if large.isAccessibilitySize { next }
                 }
                 .padding(.horizontal, 28)
                 .frame(maxWidth: .infinity)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(.center)
-            .safeAreaInset(edge: .bottom) { next.padding(.horizontal, 28).padding(.bottom, 12) }
+            .defaultScrollAnchor(large.isAccessibilitySize ? .top : .center)
+            // The largest text leaves no room to keep it in view.
+            .safeAreaInset(edge: .bottom) { if !large.isAccessibilitySize { next.padding(.horizontal, 28).padding(.bottom, 12) } }
             .background { LinearGradient(colors: [Color(red: 0.02, green: 0.04, blue: 0.13), Color(red: 0.14, green: 0.20, blue: 0.42)], startPoint: .top, endPoint: .bottom).ignoresSafeArea() }
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("story-close") } }
             .toolbarBackground(.hidden, for: .navigationBar)
@@ -235,7 +238,7 @@ private struct StoryWelcome: View {
     }
 
     private func button(_ title: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).font(.headline).frame(maxWidth: .infinity) }
+        Button(action: action) { Text(title).font(.headline).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity) }
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
