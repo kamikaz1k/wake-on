@@ -113,7 +113,64 @@ static float3 photo(texture2d<float> tex, float2 p, float4 extra) {
     return tex.sample(s, q * 0.5 + 0.5).rgb;
 }
 
-fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex [[texture(0)]]) {
+// MARK: Cut crystal
+// scripts/trim/crystal.js traced each crystal once, seen straight on. `cut` holds, side by side for
+// each: its facets (normal x and y, how near a facet's edge, cover) and where the light through
+// each point comes from (a direction, and how much of it; grey where it comes off the photo in the
+// ball). Directions have y up and z towards the eye.
+
+/// The light of a room from a direction. `rooms` has one room under another: `row` picks.
+static float3 roomLight(texture2d<float> rooms, float3 d, float row) {
+    constexpr sampler s(filter::linear, s_address::repeat, t_address::clamp_to_edge);
+    d = normalize(d);
+    float u = atan2(d.x, -d.z) / 6.28319 + 0.5, v = clamp(acos(clamp(d.y, -1.0, 1.0)) / 3.14159, 0.004, 0.996);
+    // Kept as the square root or so of the light, up to eight times white.
+    return pow(rooms.sample(s, float2(u, (row + v) / 5), level(0)).rgb, 2.2) * 8;
+}
+
+/// A direction the crystal knows, as the room sees it: turned on its thread, then with its swing.
+static float3 turned(float3 d, float roll, float turn) {
+    float c = cos(turn), s = sin(turn);
+    d = float3(d.x * c + d.z * s, d.y, -d.x * s + d.z * c);
+    c = cos(roll); s = sin(roll);
+    return float3(d.x * c + d.y * s, -d.x * s + d.y * c, d.z);
+}
+
+struct Cut { float3 normal; float fresnel, edge, cover; float3 mirrored; float4 from; };
+
+/// `uv`: 0…1 across the crystal. `tile`: its place in `cut` (x, y, size, in pixels). `q`: -1…1,
+/// to see a little round it, so a facet isn't one flat colour.
+static Cut cutAt(texture2d<float> cut, texture2d<float> rooms, float2 uv, float3 tile, float2 q, float roll, float turn, float row) {
+    constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    float2 size = float2(cut.get_width(), cut.get_height()), at = tile.xy + clamp(uv, 0.015, 0.985) * tile.z;
+    float4 facet = cut.sample(s, at / size);
+    Cut k;
+    k.from = cut.sample(s, (at + float2(tile.z, 0)) / size);
+    k.normal = float3(facet.xy * 2 - 1, 0); k.normal.z = sqrt(max(0.0, 1 - dot(k.normal.xy, k.normal.xy)));
+    k.fresnel = 0.045 + 0.955 * pow(1 - k.normal.z, 5.0);
+    k.edge = facet.z; k.cover = facet.a;
+    k.mirrored = roomLight(rooms, turned(float3(2 * k.normal.z * k.normal.xy + 0.3 * float2(q.x, -q.y), 2 * k.normal.z * k.normal.z - 1), roll, turn), row);
+    return k;
+}
+
+/// The room through the crystal: red, green and blue each bent a little differently.
+static float3 through(texture2d<float> rooms, float4 from, float2 q, float roll, float turn, float row) {
+    float3 d = from.xyz * 2 - 1, bend = d + float3(0, 0, 1), c;
+    // The more a ray is bent, the more its colours part; only so far, or the rim turns to foil.
+    bend *= 0.035 / max(length(bend), 0.7);
+    for (int i = 0; i < 3; i++) c[i] = roomLight(rooms, turned(d + (i - 1) * bend + float3(0.3 * float2(q.x, -q.y), 0), roll, turn), row)[i];
+    return c * from.a;
+}
+
+/// Glass is clear where nothing shines in it: brightness is cover.
+static float4 clearGlass(float3 col, float least, float cover) {
+    col = min(col, 1.0);
+    float a = max(least, max(col.r, max(col.g, col.b)));
+    return float4(col * a, a) * cover;
+}
+
+fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> cut [[texture(1)]],
+                              texture2d<float> cutPhoto [[texture(2)]], texture2d<float> rooms [[texture(3)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_zero);
     float2 p = in.at; int kind = int(in.look.y + 0.5); float alpha = in.look.z, param = in.look.w;
     float4 c = float4(0); float r2 = dot(p, p), d = sqrt(r2), aa = max(fwidth(d), 1e-4);
@@ -168,20 +225,6 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
         float3 brass = mix(float3(0.42, 0.26, 0.09), float3(1.0, 0.86, 0.52), pow(round, 1.5) * 0.65 + 0.5 * exp(-pow((x + 0.42) * 6, 2.0)));
         c = float4(mix(wood, brass, ring), 1) * a; break;
     }
-    case 6: { // a photo in a glass bauble
-        float2 q = p * 1.35; float q2 = dot(q, q), e = sqrt(q2), w = fwidth(e);
-        float3 gold = mix(float3(0.50, 0.31, 0.10), float3(1.0, 0.87, 0.55), saturate(0.55 - q.x * 2.6));
-        float2 k = q - float2(0, -1.06);
-        float cap = smoothstep(0.17, 0.155, abs(k.x)) * smoothstep(0.115, 0.10, abs(k.y));
-        float loop = smoothstep(0.028, 0.014, abs(length(q - float2(0, -1.23)) - 0.065));
-        c = float4(gold * (0.85 + 0.15 * sin(q.x * 70)), 1) * max(cap, loop);
-        float3 col = param > 0 ? mix(float3(0.62, 0.16, 0.15), photo(tex, q, float4(0, 0, 0.97, 0)), param) : float3(0.62, 0.16, 0.15);
-        col *= 1 - 0.52 * smoothstep(0.6, 1.0, e);
-        float4 shine = glass(q, q2, float3(1, 0.78, 0.5));
-        float4 ball = float4(col * (1 - shine.a) + shine.rgb, 1) * smoothstep(1.0, 1.0 - w * 1.5, e);
-        c = ball + c * (1 - ball.a);
-        c.rgb *= in.color.rgb; break;
-    }
     case 7: c = tex.sample(smooth, p * 0.5 + 0.5);
         if (param > 0) {   // only its shape counts, in another colour, with a soft shade round it
             float shade = tex.sample(smooth, p * 0.5 + 0.5, level(3.5)).a * in.extra.x;
@@ -209,13 +252,71 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
         c = float4(in.color.rgb * (1.05 - 0.28 * vein - 0.12 * step(0, p.x)), 1) * max(smoothstep(0.04, -0.04, e), stem); break;
     }
     case 13: c = float4(in.color.rgb, 1) * smoothstep(1.0, 0.2, abs(p.x)) * 0.8; break;
-    case 14: { // the star on the tree
-        float a = atan2(p.x, -p.y), f = abs(fract(a / 6.28319 * 5 + 0.5) - 0.5) * 2;
-        float edge = mix(0.92, 0.40, 1 - pow(1 - f, 0.9)), facet = fract(a / 6.28319 * 5 + 0.5) < 0.5 ? 1.0 : 0.72;
-        float3 col = in.color.rgb * facet * (0.55 + 0.55 * param) + 0.35 * param * exp(-r2 * 6);
-        c = float4(col, 1) * smoothstep(0.0, aa * 2, edge - d); break;
-    }
     case 15: c = float4(in.color.rgb, 1) * 0.6 * pow(saturate(1 - d), 1.4); break;
+    case 17: { // a baked picture in the room's light, with its shadow on the wall
+        constexpr sampler edge(filter::linear, mip_filter::linear, address::clamp_to_edge);
+        float2 uv = p * 0.5 + 0.5;
+        c = tex.sample(edge, uv);
+        c.rgb *= in.color.rgb;
+        if (param > 0) c.a += (1 - c.a) * param * tex.sample(edge, uv - float2(0.006, 0.07), level(4.5)).a * step(uv.y, 0.99);
+        c *= 1 - smoothstep(1 - in.extra.x, 1.0, abs(p.x)); break;
+    }
+    case 18: { // its lamps: three lots of them, lit below a line, and what they light
+        constexpr sampler edge(filter::linear, mip_filter::linear, address::clamp_to_edge);
+        float on = dot(tex.sample(edge, p * 0.5 + 0.5).rgb, in.extra.xyz);
+        // Above the foot of the tree only below the line; the snow under it with as many as are on.
+        on *= mix(smoothstep(param - 0.05, param + 0.05, p.y), in.color.a, smoothstep(in.clip.x - 0.03, in.clip.x + 0.03, p.y) * step(-1.0, param));
+        c = float4(in.color.rgb * on + pow(min(on, 1.0), 4.0) * 0.4, 0) * (1 - smoothstep(1 - in.extra.w, 1.0, abs(p.x))); break;
+    }
+    case 19: { // a photo in a ball of cut crystal, on a cap and ring
+        float2 q = p * 1.35; float roll = in.look.x, turn = in.extra.x, row = in.extra.y;
+        float3 metal = in.extra.z > 0.5 ? float3(1.0, 0.80, 0.46) : float3(0.93, 0.95, 1.0);
+        // The cap: a fluted band, and a ring of wire through it, mirrors of the room.
+        float2 k = q - float2(0, -1.02);
+        float band = smoothstep(0.215, 0.20, abs(k.x)) * smoothstep(0.095, 0.08, abs(k.y));
+        float nx = clamp(k.x / 0.215, -1.0, 1.0) * 0.8 + 0.35 * sin(k.x * 130);
+        float3 bn = normalize(float3(nx, 0.25 - k.y * 3, sqrt(max(0.05, 1 - nx * nx))));
+        float ring = length(q - float2(0, -1.20)) - 0.075, wire = smoothstep(0.024, 0.012, abs(ring));
+        float3 rn = normalize(float3(normalize(q - float2(0, -1.20)) * float2(1, -1) * (ring / 0.024), 0.6));
+        float3 n = band > 0 ? bn : rn;
+        float3 gleam = roomLight(rooms, turned(reflect(float3(0, 0, -1), n), roll, turn * 0.5), row);
+        c = float4(min(metal * (0.22 + 0.8 * gleam), 1.0), 1) * max(band, wire * (1 - band));
+        {   // Looked up everywhere, so the lookups know how big a pixel is; outside there's no cover.
+            constexpr sampler ps(filter::linear, mip_filter::linear, address::clamp_to_edge);
+            float2 uv = q * 0.5 + 0.5;
+            Cut g = cutAt(cut, rooms, uv, float3(0, 0, 512), q, roll, turn, row);
+            float3 d = g.from.xyz * 2 - 1; float photoHere = smoothstep(0.5, 0.2, dot(d, d));
+            // Where on the photo red and blue come from; green between them.
+            float4 w = cutPhoto.sample(ps, uv);
+            float3 picture = float3(tex.sample(ps, w.xy).r, tex.sample(ps, (w.xy + w.zw) / 2).g, tex.sample(ps, w.zw).b);
+            float3 pearl = mix(float3(0.78, 0.80, 0.86), float3(0.55, 0.58, 0.66), saturate(length(w.xy - 0.5) * 2));
+            picture = mix(pearl, picture, param) * g.from.a * (1 + 0.25 * in.extra.w);
+            float3 glints = g.fresnel * g.mirrored + g.edge * 0.30 * (0.35 + 0.65 * saturate(0.3 - g.normal.x * 0.6 + g.normal.y * 0.7));
+            float3 glass = through(rooms, g.from, q, roll, turn, row) + glints;
+            // Over the photo the room is only a sheen, so a face stays a face.
+            float inside = step(max(abs(q.x), abs(q.y)), 0.985);
+            float4 ball = mix(clearGlass(glass, 0.72, g.cover), float4(min(picture + min(glints, 0.2), 1.0), 1) * g.cover, photoHere) * inside;
+            c = ball + c * (1 - ball.a);
+        }
+        c.rgb *= in.color.rgb; break;
+    }
+    case 20: { // a snowflake of cut crystal, turning on its thread
+        float turn = in.extra.x; float2 q = float2(p.x / max(cos(turn), 0.25), p.y);
+        {
+            float design = in.extra.z;
+            float3 tile = float3(1024 + 512 * fmod(design, 2.0), 256 * floor(design / 2), 256);
+            Cut g = cutAt(cut, rooms, q * 0.5 + 0.5, tile, q, in.look.x, turn, in.extra.y);
+            float3 col = 0.08 + 1.25 * through(rooms, g.from, q, in.look.x, turn, in.extra.y) + g.fresnel * g.mirrored
+                + g.edge * (0.35 + 0.65 * saturate(0.3 - g.normal.x * 0.6 + g.normal.y * 0.7));
+            c = clearGlass(col, 0.42, g.cover) * step(abs(q.x), 0.985);
+        }
+        c.rgb *= in.color.rgb; break;
+    }
+    case 21: { // light caught by a facet: a small star
+        float2 a = abs(p);
+        float rays = exp(-a.x * 5) * exp(-a.y * 60) + exp(-a.y * 5) * exp(-a.x * 60);
+        c = float4(in.color.rgb * (rays * 0.9 + exp(-r2 * 40) * 0.8) * saturate(1.2 - 1.2 * d), 0); break;
+    }
     case 16: { // snow heaped against something
         float top = -0.55 + 0.9 * p.x * p.x + 0.12 * sin(p.x * 7);
         float a = smoothstep(0.0, 0.35, p.y - top) * smoothstep(1.0, 0.55, abs(p.x)) * smoothstep(1.0, 0.1, p.y);

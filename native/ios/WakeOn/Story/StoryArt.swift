@@ -3,11 +3,11 @@ import Photos
 import UIKit
 import Vision
 
-/// The pictures the book is made of: photos cropped round their people, the people cut out, the
-/// evergreens, and the words. All made on the phone.
+/// The pictures the book is made of: photos cropped round their people, the people cut out, and
+/// the words. All made on the phone. (The evergreens and crystal are in `StoryTrim`.)
 enum StoryArt {
     /// Height over width.
-    static let textShape = 0.27, garlandShape = 0.22
+    static let textShape = 0.27
     private static let context = CIContext(options: [.cacheIntermediates: false])
     static let ink = UIColor(red: 0.13, green: 0.19, blue: 0.36, alpha: 1)
 
@@ -150,92 +150,6 @@ enum StoryArt {
     static func canvas(_ width: Int, _ height: Int) -> CGContext? {
         CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-    }
-
-    // MARK: Evergreens
-
-    private static func needle(_ c: CGContext, _ x: Double, _ y: Double, _ angle: Double, _ length: Double, _ width: Double, _ color: UInt32, _ alpha: Double = 1) {
-        let rgb = StoryStage.rgb(color)
-        c.setStrokeColor(red: CGFloat(rgb.x), green: CGFloat(rgb.y), blue: CGFloat(rgb.z), alpha: alpha)
-        c.setLineWidth(width)
-        c.move(to: CGPoint(x: x, y: y))
-        c.addLine(to: CGPoint(x: x + cos(angle) * length, y: y + sin(angle) * length))
-        c.strokePath()
-    }
-
-    private static let greens: [UInt32] = [0x0D2A20, 0x123A2A, 0x1B4F36, 0x2A6745, 0x3F8058]
-
-    /// Top-left origin, y down, like the stage.
-    private static func drawing(_ width: Int, _ height: Int, _ draw: (CGContext) -> Void) -> CGImage? {
-        guard let c = canvas(width, height) else { return nil }
-        c.translateBy(x: 0, y: CGFloat(height))
-        c.scaleBy(x: 1, y: -1)
-        c.setLineCap(.round)
-        draw(c)
-        return c.makeImage()
-    }
-
-    /// One page's stretch of garland; its ends meet the next one's.
-    static func garland() -> CGImage? {
-        let width = 1400, scale = Double(width) / StoryStage.spacing
-        return drawing(width, Int(Double(width) * garlandShape)) { c in
-            func h(_ n: Double) -> Double { StoryStage.hash(n) }
-            for layer in 0..<5 {
-                for i in 0..<760 {
-                    let n = Double(i + layer * 760), x = h(n) * StoryStage.spacing
-                    let y = StoryStage.garlandY(x - StoryStage.spacing / 2, half: 0)
-                    let angle = h(n + 0.5) * 2 * .pi, length = (0.030 + 0.034 * h(n + 0.7)) * (1 - 0.09 * Double(layer))
-                    // Drawn again one width over, so it carries on across the seam.
-                    for shift in [-1.0, 0, 1] {
-                        needle(c, (x + shift * StoryStage.spacing) * scale, (y + 0.016 * (h(n + 0.2) - 0.5)) * scale, angle, length * scale,
-                               2.6 - 0.2 * Double(layer), greens[layer], 0.95)
-                    }
-                }
-            }
-            for i in 0..<170 {
-                let n = Double(i) + 9000, x = h(n) * StoryStage.spacing
-                let y = StoryStage.garlandY(x - StoryStage.spacing / 2, half: 0)
-                needle(c, x * scale, (y - 0.012) * scale, -.pi * h(n + 0.5), 0.022 * scale, 2.4, 0xDCEBF5, 0.75)
-            }
-        }
-    }
-
-    static func tree() -> CGImage? {
-        let width = 940, height = 1200
-        return drawing(width, height) { c in
-            func h(_ n: Double) -> Double { StoryStage.hash(n) }
-            let middle = Double(width) / 2, w = Double(width), tall = Double(height)
-            c.setFillColor(red: 0.27, green: 0.16, blue: 0.11, alpha: 1)
-            c.fill(CGRect(x: middle - 34, y: tall * 0.88, width: 68, height: tall * 0.11))
-            let tiers = 11
-            for tier in 0..<tiers {
-                let up = Double(tier) / Double(tiers - 1), y = tall * (0.90 - 0.80 * up), reach = w * (0.47 - 0.415 * up), depth = tall * (0.17 - 0.07 * up)
-                // Dark inside, so nothing shows through.
-                c.setFillColor(red: 0.04, green: 0.14, blue: 0.11, alpha: 1)
-                c.move(to: CGPoint(x: middle, y: y - depth))
-                c.addLine(to: CGPoint(x: middle + reach * 0.86, y: y - 8))
-                c.addQuadCurve(to: CGPoint(x: middle - reach * 0.86, y: y - 8), control: CGPoint(x: middle, y: y + 34))
-                c.fillPath()
-                let boughs = Int(16 + 34 * (1 - up))
-                for pass in 0..<3 {
-                    for b in 0..<boughs {
-                        let n = Double(tier * 997 + b * 13 + pass * 331), side = h(n) * 2 - 1
-                        let (ex, ey) = (middle + side * reach, y + 16 * (1 - side * side) + 22 * (h(n + 1) - 0.5) - Double(2 - pass) * depth * 0.22)
-                        let (sx, sy) = (middle + side * reach * 0.25, y - depth * 0.85)
-                        let along = atan2(ey - sy, ex - sx)
-                        for k in 0..<30 {
-                            let u = 0.15 + 0.85 * Double(k) / 30, m = n + Double(k) * 0.37
-                            let px = sx + (ex - sx) * u, py = sy + (ey - sy) * u + 12 * u * u
-                            let green = min(4, pass + (h(m) > 0.6 ? 1 : 0) + (u > 0.75 ? 1 : 0))
-                            needle(c, px, py, along + (k % 2 == 0 ? 0.75 : -0.75) + 0.5 * (h(m + 2) - 0.5), 17 + 11 * h(m + 3), 2.6, greens[green])
-                        }
-                        if pass == 2, h(n + 5) > 0.45 {
-                            for k in 0..<7 { needle(c, ex + 12 * (h(n + Double(k)) - 0.5), ey - 2 + 6 * h(n + Double(k) * 2), along + 1.6 * (h(n + Double(k) + 9) - 0.5), 12, 2.8, 0xE4F0F8, 0.85) }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     // MARK: Words

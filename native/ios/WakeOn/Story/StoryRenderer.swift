@@ -128,8 +128,10 @@ final class StoryRenderer {
     /// Makes everything the book needs that isn't there yet, the globes first.
     /// `progress`: 0…1.
     func prepare(_ book: StoryBook, progress: (Double) -> Void = { _ in }) async {
-        for (key, image) in [("garland", StoryArt.garland), ("tree", StoryArt.tree)] where !has(key) {
-            set(key, await Task.detached(priority: .userInitiated) { image() }.value)
+        if !has("garland") {
+            let device = device, trim = await Task.detached(priority: .userInitiated) { try? StoryTrim.textures(device: device) }.value
+            if trim == nil { VoiceSessionController.appLog("story_trim missing") }
+            for (key, texture) in trim ?? [:] { pictures[key] = Picture(texture: texture, since: CACurrentMediaTime()) }
         }
         words(book)
         await dress(book)
@@ -198,6 +200,8 @@ final class StoryRenderer {
         encoder.setVertexBuffer(data, offset: 0, index: 0)
         var h = Float(height)
         encoder.setVertexBytes(&h, length: 4, index: 1)
+        // What every crystal looks things up in.
+        for (index, key) in ["crystal", "crystal-photo", "rooms"].enumerated() { encoder.setFragmentTexture(pictures[key]?.texture ?? blank, index: index + 1) }
         // Runs that share a picture go together.
         var start = 0
         while start < draws.count {

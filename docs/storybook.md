@@ -27,8 +27,8 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    names in the People album, so it would be learned from a few tapped examples.
 3. **The book (built).** `StoryStage` places everything for any moment, and `StoryRenderer` draws it
    with Metal (`StoryShaders.metal`), on screen and in the video alike: one winter scene under a
-   garland, the camera going from globe to globe. `StoryArt` crops photos round faces, cuts people
-   out (`VNGenerateForegroundInstanceMaskRequest`) and draws the evergreens. Tapping an ornament
+   garland, the camera going from globe to globe. `StoryArt` crops photos round faces and cuts people
+   out (`VNGenerateForegroundInstanceMaskRequest`). Tapping an ornament
    puts that photo in the globe; tapping elsewhere or shaking the phone makes it snow.
    **Globe styles (built):** the paint palette in the book changes the globe: Gold (the default),
    Walnut, Blue Enamel, Porcelain, or Winter Hills, the painted one above. The choice is saved with
@@ -40,6 +40,25 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    (`native/ios/scripts/globes/bake.js`) into `Resources/Globes`, 9.4 MB in all. On screen the
    detail follows what the GPU manages (`story_globe` in the app log). The monthly weather is only
    in Winter Hills.
+   **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
+   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (2.1 MB), and loaded by
+   `StoryTrim`. The same ones are used in every style, Winter Hills included.
+   - *Garland and tree* are modelled needle by needle and path-traced in Blender (through Baku).
+     Their fairy lights are separate pictures, every third bulb in its own colour channel, added
+     on top: that's how they twinkle, and how the tree lights from the bottom up, with the glow on
+     the snow following. The tree's page is one picture of the whole place (fir, snow, far wood,
+     dusk), the same after every style: a room fades into it, Winter Hills slides to it. Ornaments
+     hang from ends of boughs the script found (`StoryStage.treeHooks`).
+   - *Ornaments* are balls of cut crystal: a flat window in front, rings of facets round it. The
+     script follows a ray through every pixel once (`crystal.js`) and keeps where it ends: a place
+     on the photo, for red and for blue, or a direction in the room. The shader looks the photo up
+     there, so any photo is seen through real facets for a few texture reads. Faces sit in the
+     window, undistorted; the facets round it repeat pieces of the photo, and the rim shows the room.
+   - *Snowflakes* are four designs of cut stones traced the same way. They hang from the garland
+     between the photos and on the tree, turn on their threads, and can't be tapped.
+   - *Each room's light* is a small picture of every direction (`ROOMS` in `crystal.js`: colours,
+     a window, lamps). Crystal mirrors and bends it, so it sparkles as it swings and belongs to the
+     room; the garland takes the room's colour (`GlobeStyle.trim`) and throws a shadow on the wall.
 4. **Words (built).** Every line can be edited; until then it uses `StoryWords.lines`, which claim
    nothing about what happened. "Help Me Write" turns typed notes into a line with Apple's model on
    the phone (`StoryWriter`); it's plain, and sometimes mixes up who did what.
