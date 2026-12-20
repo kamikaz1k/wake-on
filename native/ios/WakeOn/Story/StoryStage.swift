@@ -347,7 +347,9 @@ struct StoryStage {
     /// lights add.
     private func bauble(_ photo: String, _ x: Double, _ y: Double, _ r: Double, swing: Double, t: Double, shown: (String) -> Double,
                         into out: inout [StoryDraw], dim: Double = 1, style: GlobeStyle? = nil, lit: Double = 0) {
-        let key = "small-\(photo)", style = style ?? book.style, seed = Self.hash(x * 3.1 + y * 7.7) * 40
+        let key = "small-\(photo)", style = style ?? book.style
+        // Its own pace, from the photo: from its place, which swings, it would change every frame.
+        let seed = Self.hash(Double(photo.utf8.reduce(0) { ($0 * 31 + Int($1)) % 9973 })) * 40
         // It turns a little on its thread, more as it swings, and the sparkle goes round with it.
         let turn = 0.22 * sin(t * 0.27 + seed) + swing * 5
         out.append(sprite(.crystal, x, y, r * 1.35, r * 1.35, alpha: 1, color: SIMD3(repeating: Float(dim)), texture: key, param: shown(key), turn: swing,

@@ -20,9 +20,19 @@ enum StoryArt {
     static func globe(_ id: String, behind: Bool = false) async -> Globe? {
         guard let image = await load(id, side: 1800) else { return nil }
         return await Task.detached(priority: .userInitiated) { () -> Globe? in
-            let crop = square(around: faces(image), in: CGSize(width: image.width, height: image.height))
-            guard let photo = resized(image, crop: crop, side: 1024) else { return nil }
-            guard let people = cutout(photo) else { return Globe(photo: photo, people: nil) }
+            let size = CGSize(width: image.width, height: image.height), close = square(around: faces(image), in: size)
+            guard var photo = resized(image, crop: close, side: 1024) else { return nil }
+            // Nobody stands in the globe with their hair or a shoulder sliced off: if the crop did
+            // that, see more of the photo. If the photo itself did, it's shown whole instead,
+            // filling the glass.
+            var crop = close, found = cutout(photo)
+            while let people = found, cutOff(people) {
+                found = nil
+                guard let more = wider(crop, in: size), let again = resized(image, crop: more, side: 1024) else { break }
+                (crop, found) = (more, cutout(again))
+                if let found, !cutOff(found) { photo = again }
+            }
+            guard let people = found else { return Globe(photo: photo, people: nil) }
             // Softer behind them, so the cut-out stands in front.
             let soft = CIImage(cgImage: photo).clampedToExtent().applyingGaussianBlur(sigma: 5)
                 .cropped(to: CGRect(x: 0, y: 0, width: photo.width, height: photo.height))
@@ -75,6 +85,26 @@ enum StoryArt {
         let side = min(most, max(max(all.width * 1.75, all.height * 2.9), most * 0.5))
         return CGRect(x: min(max(all.midX - side / 2, 0), size.width - side),
                       y: min(max(all.midY - side * 0.42, 0), size.height - side), width: side, height: side)
+    }
+
+    /// The next crop out from this one, about the same middle; nil when there's no more to see.
+    static func wider(_ crop: CGRect, in size: CGSize) -> CGRect? {
+        let most = min(size.width, size.height), side = min(crop.width * 1.35, most)
+        guard side > crop.width + 1 else { return nil }
+        return CGRect(x: min(max(crop.midX - side / 2, 0), size.width - side), y: min(max(crop.midY - side / 2, 0), size.height - side), width: side, height: side)
+    }
+
+    /// Whether a cut-out runs into the top or a side of its picture, which leaves a straight edge.
+    /// The bottom doesn't count: it's under the snow.
+    static func cutOff(_ people: CGImage) -> Bool {
+        let n = 128
+        guard let canvas = canvas(n, n) else { return false }
+        canvas.draw(people, in: CGRect(x: 0, y: 0, width: n, height: n))
+        guard let data = canvas.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+        func solid(_ x: Int, _ y: Int) -> Bool { data[(y * n + x) * 4 + 3] > 128 }
+        // The lowest part of the sides is behind the snow and the stand.
+        let sides = 0..<(n * 4 / 5)
+        return [(0..<n).filter { solid($0, 1) }.count, sides.filter { solid(1, $0) }.count, sides.filter { solid(n - 2, $0) }.count].contains { $0 > 4 }
     }
 
     private static func resized(_ image: CGImage, crop: CGRect, side: Int) -> CGImage? {

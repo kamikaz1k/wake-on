@@ -107,6 +107,29 @@ final class StoryBookTests: XCTestCase {
         XCTAssertGreaterThan(row.filter { (30...225).contains($0.alpha) }.count, 1, "soft, not a staircase")
     }
 
+    /// Someone sliced by the photo's top or side would stand in the globe with a straight edge.
+    func testPeopleCutOffByThePhotoAreNoticed() throws {
+        func people(_ rect: CGRect) throws -> Bool {
+            let canvas = try XCTUnwrap(StoryArt.canvas(512, 512))
+            canvas.setFillColor(UIColor.red.cgColor)
+            canvas.fillEllipse(in: rect)   // y up
+            return StoryArt.cutOff(try XCTUnwrap(canvas.makeImage()))
+        }
+        XCTAssertFalse(try people(CGRect(x: 100, y: -200, width: 300, height: 600)), "cut by the bottom only: that's under the snow")
+        XCTAssertTrue(try people(CGRect(x: 100, y: 100, width: 300, height: 600)), "top")
+        XCTAssertTrue(try people(CGRect(x: -150, y: 100, width: 300, height: 300)), "left")
+        XCTAssertTrue(try people(CGRect(x: 350, y: 100, width: 300, height: 300)), "right")
+        // It looks further out in steps, stays in the photo, and stops at its edge.
+        let size = CGSize(width: 1200, height: 1800)
+        var crop = CGRect(x: 0, y: 1200, width: 600, height: 600), steps = 0
+        while let more = StoryArt.wider(crop, in: size) {
+            XCTAssertTrue(CGRect(origin: .zero, size: size).contains(more))
+            (crop, steps) = (more, steps + 1)
+        }
+        XCTAssertEqual(crop.width, 1200)
+        XCTAssertEqual(steps, 3)
+    }
+
     @MainActor
     func testAShortFilmHasPictureAndSound() async throws {
         let renderer = try XCTUnwrap(StoryRenderer())

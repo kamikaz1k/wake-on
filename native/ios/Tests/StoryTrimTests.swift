@@ -8,6 +8,24 @@ import XCTest
 /// the pictures in it instead of the drawn ones.
 @MainActor
 final class StoryTrimTests: XCTestCase {
+    /// Crystals turn slowly: nothing about one jumps between two frames, or it flickers.
+    func testOrnamentsDoNotFlicker() {
+        let months = StoryPicker.months(endingAt: Date()).enumerated().map { m, start in
+            StoryPicker.Month(start: start, candidates: (0..<4).map { StoryPhoto(id: "m\(m)-\($0)", date: start.addingTimeInterval(Double($0) * 86_400)) }, total: 4)
+        }
+        let stage = StoryStage(book: StoryBook(months: months, words: StoryWords()), height: 2.17)
+        func crystals(_ position: Double, _ t: Double) -> [SIMD4<Float>] {
+            stage.draws(at: position, t: t, stir: 0, sinceEnd: 0) { _ in 1 }.map(\.sprite).filter { $0.look.y == StorySprite.Kind.crystal.rawValue }.map(\.extra)
+        }
+        for i in 0..<300 {
+            let t = 40 + Double(i) / 60, sliding = 2 + Double(i) / 3000
+            for (a, b) in [(crystals(2, t), crystals(2, t + 1 / 60)), (crystals(sliding, t), crystals(sliding + 0.0003, t + 1 / 60))] {
+                XCTAssertFalse(a.isEmpty)
+                for (one, next) in zip(a, b) { XCTAssertLessThan(abs(one.x - next.x), 0.02) }
+            }
+        }
+    }
+
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var saving: Bool { env["TRIM_OUT"] != nil }
     private static let phone = 2868.0 / 1320
