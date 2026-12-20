@@ -65,19 +65,26 @@ struct StoryStage {
 
     /// The ornate globe at a moment: which page is in it (0 for the cover), how far it has turned
     /// on its stand, and how much the room shows.
-    struct Moment: Equatable { var index: Int, yaw: Double, alpha: Double, place: GlobePlace }
+    struct Moment: Equatable { var index: Int, turn: GlobeTurn, alpha: Double, place: GlobePlace }
 
-    /// Nil for the classic book. There's one globe: changing the page turns it once round, and
-    /// the photo changes while its back is to you. After the last month the room gives way to the
+    /// Nil for the classic book. There's one globe: changing the page turns its stand once round,
+    /// and the snow with it. What's inside is flat, so it never turns far enough to be seen
+    /// squashed or edge-on: it sways off to one side and back from the other, and the photo
+    /// changes half way, behind a mist of snow. After the last month the room gives way to the
     /// tree outside.
     func moment(at position: Double) -> Moment? {
         guard book.style != .classic else { return nil }
         let last = Double(book.count - 2), along = min(position, last)
         // As large as fits between the ornaments and the words.
         let floor = 0.59, r = min(0.36, (floor + half - 0.53) / 3.1)
-        return Moment(index: min(max(Int(along.rounded()), 0), book.count - 2), yaw: 2 * .pi * along, alpha: 1 - Self.ease((position - last) / 0.6),
+        let part = along - along.rounded(.down), half = min(part, 1 - part)
+        let turn = GlobeTurn(yaw: 2 * .pi * along, sway: Self.sway * sin(2 * .pi * part), mist: Self.ease(half / 0.44), clear: 1 - Self.ease((half - 0.04) / 0.38))
+        return Moment(index: min(max(Int(along.rounded()), 0), book.count - 2), turn: turn, alpha: 1 - Self.ease((position - last) / 0.6),
                       place: GlobePlace(frame: height / r, middle: floor / r))
     }
+
+    /// The furthest the photo and its people turn from the reader, in radians.
+    static let sway = 0.3
 
     /// The photo in the globe, and the words on its plate.
     func contents(_ index: Int) -> (photo: String?, words: String) {

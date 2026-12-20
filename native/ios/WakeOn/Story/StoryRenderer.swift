@@ -61,7 +61,7 @@ final class StoryRenderer {
         let seen = standing.map { film != nil ? 1 : StoryStage.ease((now - $0.since) / Self.fade) } ?? 0
         if engravings[words] == nil, let image = globe.design.engraving(words) { engravings[words] = GlobeInside.texture(device, image) }
         let scale = film == nil ? pace.detail : 1
-        guard let texture = globe.draw(standing?.inside ?? empty, seen: seen, words: engravings[words], yaw: moment.yaw, dt: dt,
+        guard let texture = globe.draw(standing?.inside ?? empty, seen: seen, words: engravings[words], turn: moment.turn, dt: dt,
                                        width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, into: commands) else { return }
         pictures["globe"] = Picture(texture: texture, since: film == nil ? sceneSince : -.infinity)
         if film == nil {

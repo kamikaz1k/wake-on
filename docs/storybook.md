@@ -34,9 +34,13 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    Walnut, Blue Enamel, Porcelain, or Winter Hills, the painted one above. The choice is saved with
    the words and used in the video. The four ornate ones are one real globe on a table
    (`GlobeScene`): 16,384 flakes (40,960 in the video) in a liquid that lags the glass, settling on
-   the ground and on people's shoulders; the phone's movement stirs them. Each page turns it once
-   round, and the photo changes while its back is to you. The photo stands behind on a card, with
-   its people painted out, and the cut-out in front. The designs are baked from a WebGL page
+   the ground and on people's shoulders; the phone's movement stirs them. The photo stands behind
+   on a card, with its people painted out, and the cut-out in front. Each page turns the stand
+   once round, and the liquid with it. The card and cut-out are flat, so they never turn far
+   (`GlobeTurn`): they sway off to one side as the snow whirls up into a mist, fade into it,
+   leaving the trees and the lamp under a winter sky half way round, and the next photo comes out
+   of it from the other side. All of it follows the page's position, so a finger can stop
+   anywhere. The designs are baked from a WebGL page
    (`native/ios/scripts/globes/bake.js`) into `Resources/Globes`, 9.4 MB in all. On screen the
    detail follows what the GPU manages (`story_globe` in the app log). The monthly weather is only
    in Winter Hills.

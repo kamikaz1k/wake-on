@@ -86,7 +86,7 @@ final class GlobeScene {
     let design: GlobeDesign
     let quality: Quality
     private(set) var motion: GlobeMotion
-    private var yaw: Double?
+    private var turn: GlobeTurn?
     private var time = 0.0
     private let flakes: MTLBuffer
     private let snow: [MTLTexture]
@@ -137,8 +137,8 @@ final class GlobeScene {
     func feel(acceleration: SIMD3<Double>, turning: SIMD3<Double>) { motion.phone = (acceleration, turning) }
 
     /// `inside`: what stands in the ball. `seen`: how far its photo has faded in. `words`: the
-    /// plate's. `yaw`: how far the pages have turned the globe, in radians.
-    func draw(_ inside: GlobeInside, seen: Double, words: MTLTexture?, yaw: Double, dt: Double, width: Int, height: Int, place: GlobePlace, into commands: MTLCommandBuffer) -> MTLTexture? {
+    /// plate's. `turn`: where the pages have turned the globe to.
+    func draw(_ inside: GlobeInside, seen: Double, words: MTLTexture?, turn: GlobeTurn, dt: Double, width: Int, height: Int, place: GlobePlace, into commands: MTLCommandBuffer) -> MTLTexture? {
         guard resize(width, height, place), let targets else { return nil }
         if fresh, let encoder = commands.makeComputeCommandEncoder() {
             encoder.setComputePipelineState(kit.start)
@@ -147,13 +147,14 @@ final class GlobeScene {
             encoder.endEncoding()
             fresh = false
             settle(commands)
-            self.yaw = yaw
+            self.turn = turn
         }
         // The snow, in small steps.
-        let steps = dt > 0 ? min(max(Int((dt * 120).rounded()), 1), 8) : 0, from = self.yaw ?? yaw
+        let steps = dt > 0 ? min(max(Int((dt * 120).rounded()), 1), 8) : 0, from = self.turn ?? turn, seen = seen * turn.clear
         var view = View(self, targets, inside, seen)
         for i in 0..<steps {
-            let fluid = motion.step(dt / Double(steps), yaw: from + (yaw - from) * Double(i + 1) / Double(steps))
+            let part = Double(i + 1) / Double(steps)
+            let fluid = motion.step(dt / Double(steps), GlobeTurn(yaw: from.yaw + (turn.yaw - from.yaw) * part, sway: from.sway + (turn.sway - from.sway) * part, mist: turn.mist))
             if let encoder = commands.makeComputeCommandEncoder() {
                 encoder.setComputePipelineState(kit.step)
                 encoder.setBytes(view.rows, length: view.rows.count * 16, index: 0)
@@ -166,8 +167,8 @@ final class GlobeScene {
                 encoder.endEncoding()
             }
         }
-        if steps == 0 { motion.rest(yaw: yaw) }
-        self.yaw = yaw
+        if steps == 0 { motion.rest(turn) }
+        self.turn = turn
         if steps > 0 { settle(commands) }
         time += dt
         view = View(self, targets, inside, seen)
@@ -358,9 +359,13 @@ final class GlobeScene {
             let fov = 2 * atan(frame / 2 / far), near: Float = 1, back: Float = 80, f = 1 / tan(fov / 2)
             let project = simd_float4x4(SIMD4(f / aspect, 0, 0, 0), SIMD4(0, f, 0, 0), SIMD4(0, 0, back / (near - back), -1), SIMD4(0, 0, near * back / (near - back), 0))
             vp = project * Self.look(from: cam, at: target, up: SIMD3(0, 1, 0))
-            let r = simd_float3x3(simd_quatf(ix: Float(motion.q.imag.x), iy: Float(motion.q.imag.y), iz: Float(motion.q.imag.z), r: Float(motion.q.real)))
+            func turned(_ q: simd_quatd) -> simd_float3x3 { simd_float3x3(simd_quatf(ix: Float(q.imag.x), iy: Float(q.imag.y), iz: Float(q.imag.z), r: Float(q.real))) }
+            // The stand turns with the pages; what's in the ball has its own frame.
+            let stand = turned(motion.q), r = turned(motion.inside), turn = scene.turn ?? GlobeTurn()
             ball = SIMD3<Float>(motion.center)
-            let pos = SIMD3<Float>(motion.pos), model = simd_float4x4(SIMD4(r[0], 0), SIMD4(r[1], 0), SIMD4(r[2], 0), SIMD4(pos, 1))
+            let pos = SIMD3<Float>(motion.pos), model = simd_float4x4(SIMD4(stand[0], 0), SIMD4(stand[1], 0), SIMD4(stand[2], 0), SIMD4(pos, 1))
+            // The mist winds up towards the half turn and unwinds after it.
+            let round = turn.yaw / (2 * .pi), whirl = Float(2 * .pi * (round - round.rounded(.down) - 0.5))
             let key = SIMD3(info.keyDir[0], info.keyDir[1], info.keyDir[2]), middle = SIMD3(0, info.height / 2, 0)
             let ortho = simd_float4x4(SIMD4(1 / 3.2, 0, 0, 0), SIMD4(0, 1 / 3.2, 0, 0), SIMD4(0, 0, -1 / 15, 0), SIMD4(0, 0, -1 / 15, 1))
             let light = ortho * Self.look(from: middle + key * 8, at: middle, up: abs(key.y) > 0.95 ? SIMD3(1, 0, 0) : SIMD3(0, 1, 0))
@@ -372,7 +377,7 @@ final class GlobeScene {
             typealias D = GlobeDesign
             rows += [D.v(info.key, Float(scene.time.truncatingRemainder(dividingBy: 1000))), D.v(info.amb, info.glassRefl), D.v(info.table.a, info.table.kind), D.v(info.table.b, info.table.rough),
                      D.v(info.tableLight, info.table.spec), D.v(info.baseCol, info.footR), D.v(info.glow, info.collarY), D.v(info.rim, info.table.dof),
-                     SIMD4(key, Float(max(motion.pos.y, 0))), D.v(info.keyCol, 0), SIMD4(w, h, far, 0.012), D.v(info.glitter, 0)]
+                     SIMD4(key, Float(max(motion.pos.y, 0))), D.v(info.keyCol, whirl), SIMD4(w, h, far, 0.012), D.v(info.glitter, Float(turn.mist))]
             let cards = inside.layers.prefix(5), lamps = scene.kit.trees.lamps
             rows += [SIMD4(info.mix[0], info.mix[1], Float(cards.count), Float(scene.design.lights.count / 2)),
                      SIMD4(info.exposure, info.bloom / Float(targets.bloom.count), 0.42, 0.012), SIMD4(info.lights.bokehR, 0, 0, 0)]

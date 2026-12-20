@@ -20,9 +20,9 @@ struct GlobeU {
     float4 keyIn, amb;  // light inside; keyIn.w: time, amb.w: how much the glass reflects
     float4 tableA, tableB, tableLight;   // w: kind, roughness, shine
     float4 baseCol, glow, rim;           // w: foot radius, collar height, depth of field
-    float4 keyW, keyCol;                 // key light outside; w: lift, 0
+    float4 keyW, keyCol;                 // key light outside; w: lift, how far the mist has wound
     float4 res;                          // width, height, focus distance, shutter
-    float4 glitter;                      // w: 0
+    float4 glitter;                      // w: mist, 0…1
     float4 mix;                          // dust, glitter, layers, lights in the background
     float4 post;                         // exposure, bloom, vignette, grain
     float4 bokeh;                        // radius of a light out of focus
@@ -47,6 +47,7 @@ struct GlobeF {
     float4 shell[8], hill, quad, blobC[8], blobG[8];
     float4 turb, off1, off2;     // turb.w: time
     float4 grav, spin;           // w: time step, frame
+    float4 wall;                 // how the glass turns, seen from the scene inside
 };
 
 struct GlobeFlake { float4 p, n, v; };   // w: resting, phase, age
@@ -303,6 +304,18 @@ static float3 outside(constant GlobeU &u, texture2d<float> env, float3 ow, float
     return c;
 }
 
+/// Fine snow whirled up while a page turns, thickest half way, when the photo changes behind it.
+/// How thick it hangs at a point: in wisps the turning winds up, more of it at the back, so the
+/// trees and the lamp stand in it and the card is lost in it. `fine`: with the small wisps.
+static float mistAt(constant GlobeU &u, float3 p, bool fine) {
+    float m = u.glitter.w, a = u.keyCol.w * (1.5 - 0.9 * length(p.xz)) + u.keyIn.w * 0.07, s = sin(a), c = cos(a);
+    float3 q = float3(c * p.x + s * p.z, p.y * 1.5 - u.keyIn.w * 0.04, c * p.z - s * p.x);
+    float n = vnoise3(q * 2.1 + 5) * 0.6 + (fine ? vnoise3(q * 4.7 + 9) : 0.5) * 0.4 - (0.34 - 0.12 * m) * (p.y + 0.15);   // it rises from the drift
+    return m * (0.05 + 1.7 * smoothstep(0.62 - 0.32 * m, 0.95 - 0.2 * m, n)) * (0.65 - 0.45 * p.z);
+}
+/// Someone who is fading comes and goes in patches, as if out of the snow.
+static float patchy(float seen, float2 uv) { return seen >= 1 ? 1 : smoothstep(0.0, 0.7, seen * 1.3 - 0.3 * vnoise(uv * 7)); }
+
 /// What stands in the ball: the layers (row 0 at the top), how deep the snow lies and where it
 /// lies on someone's shoulders.
 struct Inside {
@@ -314,7 +327,7 @@ struct Inside {
     float2 at(int j, float2 q) const { float2 t = (q - u.rect[j].xy) / u.rect[j].zw; return float2(t.x, 1 - t.y); }
     float alpha(int j, float2 q, float lod) const {
         float2 t = at(j, q); if (any(t < 0) || any(t > 1)) return 0;
-        return layers[j].sample(edge, t, level(lod)).a;
+        return layers[j].sample(edge, t, level(lod)).a * (u.layer[j].z > 0.5 ? 1 : u.layer[j].w);
     }
     float ground(float2 xz) const { float2 t = xz * 0.5 + 0.5; return groundY(xz) + snow.sample(flat1, t, level(0)).r * u.ball.w * (1 - top.sample(dots, t, level(0)).g); }
     float3 lamps(float3 p, float3 n, float wrap) const {
@@ -341,6 +354,12 @@ struct Inside {
         }
         return 1e9;
     }
+    /// The mist at a point, and the light it scatters: xyz, and how thick. It shades itself.
+    float4 mist(float3 p) const {
+        float thick = mistAt(u, p, true), lit = exp(-0.6 * mistAt(u, p + key() * 0.3, false));
+        float3 L = u.amb.rgb * (0.8 + 0.2 * p.y) * mix(float3(0.66, 0.78, 1.0), float3(1), lit) + u.keyIn.rgb * 0.7 * lit + lamps(p, float3(0, 1, 0), 1) * 1.6;
+        return float4(float3(0.95, 0.97, 1.0) * L * 0.5, thick);
+    }
     float3 shadeGround(float3 p, float3 dIn) const {
         const float e = 0.02; int n5 = int(u.mix.z);
         float hx = ground(p.xz + float2(e, 0)) - ground(p.xz - float2(e, 0)), hz = ground(p.xz + float2(0, e)) - ground(p.xz - float2(0, e));
@@ -358,6 +377,14 @@ struct Inside {
     }
 };
 
+/// A ray going through the mist from `a` to `b`: its light is added and what's behind is dimmed.
+static void through(float4 fog[3], float third, float a, float b, thread float3 &acc, thread float &tr) {
+    for (int i = 0; i < 3; i++) {
+        float far = max(min(b, third * float(i + 1)) - max(a, third * float(i)), 0.0), keep = exp(-fog[i].w * far);
+        acc += tr * (1 - keep) * fog[i].rgb; tr *= keep;
+    }
+}
+
 fragment GlassOut globeGlassIn(GlobeQuad in [[stage_in]], constant GlobeU &u [[buffer(0)]], constant GlobePass &pass [[buffer(2)]],
                                texture2d<float> env [[texture(0)]], texture2d<float> snow [[texture(1)]], texture2d<float> top [[texture(2)]],
                                array<texture2d<float>, 5> layers [[texture(3)]], array<texture2d<float>, 5> glows [[texture(8)]]) {
@@ -368,6 +395,9 @@ fragment GlassOut globeGlassIn(GlobeQuad in [[stage_in]], constant GlobeU &u [[b
     float3 S = g.S, d = refract(g.rd, S, 1 / ior); float tExit = -2 * dot(S, d); float3 E = S + d * tExit;
     float tG = w.groundHit(S, d, tExit), tEnd = min(tExit, tG), lod = max(u.camL.w + pass.lod + 0.5 * log2(1 / max(cosI, 0.15)), -2.0), tr = 1;
     float3 acc = 0, KL = w.key();
+    // The mist lies between the layers: each is seen through what hangs in front of it.
+    bool misty = u.glitter.w > 0; float4 fog[3]; float third = tExit / 3, tAt = 0;
+    if (misty) for (int i = 0; i < 3; i++) fog[i] = w.mist(S + d * third * (float(i) + 0.5));
     for (int k = 0; k < count; k++) {
         int i = d.z < 0 ? count - 1 - k : k;
         float t = (u.layer[i].x - S.z) / d.z; if (t <= 0 || t >= tEnd) continue;
@@ -375,16 +405,19 @@ fragment GlassOut globeGlassIn(GlobeQuad in [[stage_in]], constant GlobeU &u [[b
         // `lod` is for a layer 512 across.
         float fine = max(lod + log2(float(layers[i].get_width()) / 512), 0.0);
         float4 tx = layers[i].sample(edge, uv, level(fine));
-        // A photo that has just loaded fades in: a card from blank paper, people from nothing.
-        float seen = u.layer[i].w; if (u.layer[i].z < 0.5) tx *= seen;
+        // A photo that has just loaded, or come round with the page, fades in: a card from a
+        // winter sky, people from nothing.
+        float seen = u.layer[i].w; if (u.layer[i].z < 0.5) tx *= patchy(seen, uv);
         if (tx.a < 0.004) continue;
-        float3 alb = pow(tx.rgb / tx.a, 2.2); if (u.layer[i].z > 0.5) alb = mix(float3(0.86, 0.80, 0.70), alb, seen);
+        float3 alb = pow(tx.rgb / tx.a, 2.2); if (u.layer[i].z > 0.5) alb = mix(mix(float3(0.04, 0.07, 0.24), float3(0.30, 0.38, 0.66), uv.y * uv.y), alb, patchy(seen, uv * 0.4));
         if (d.z > 0) alb = float3(0.50, 0.46, 0.40);   // the back of the card
         float sh = 1; for (int j = i + 1; j < count; j++) { float tt = (u.layer[j].x - p.z) / KL.z; sh *= 1 - 0.5 * w.alpha(j, p.xy + KL.xy * tt, 2.2 + 7 * tt); }
         float3 L = u.amb.rgb + u.keyIn.rgb * sh * (0.55 + 0.45 * KL.z) + w.lamps(p, float3(0, 0, 1), 0.5);
+        if (misty) { through(fog, third, tAt, t, acc, tr); tAt = t; }
         acc += tr * tx.a * (alb * L + pow(glows[i].sample(edge, uv, level(max(lod, 0.0))).rgb, 2.2) * u.keyL.w); tr *= 1 - tx.a;
         if (tr < 0.01) break;
     }
+    if (misty) through(fog, third, tAt, tEnd, acc, tr);
     if (tr > 0.01) {
         if (tG < tExit) acc += tr * w.shadeGround(S + d * tG, d);
         else {
@@ -430,7 +463,7 @@ struct Liquid {
     constant GlobeF &f;
     float3 shell(float r) const {
         float x = clamp(r * 8 - 0.5, 0.0, 7.5); int i = int(x); float k = x - i;
-        return i >= 7 ? f.shell[7].xyz * (1 - 2 * k) : mix(f.shell[i].xyz, f.shell[i + 1].xyz, k);
+        return i >= 7 ? mix(f.shell[7].xyz, f.wall.xyz, 2 * k) : mix(f.shell[i].xyz, f.shell[i + 1].xyz, k);
     }
     float3 npot(float3 p) const { return float3(vnoise3(p), vnoise3(p + float3(31.4, 17.2, 5.7)), vnoise3(p + float3(-11.3, 47.1, 23.9))) - 0.5; }
     float3 pot(float3 x) const {
@@ -562,7 +595,7 @@ vertex FlakeOut globeFlakeVertex(uint vid [[vertex_id]], uint id [[instance_id]]
     float fc = dot(n, dir0), mn = f.kind == 1 ? 0.6 : 0.22; if (abs(fc) < mn) n = normalize(n + dir0 * ((fc < 0 ? -mn : mn) - fc));
     float rot = h5 * 6.2832; float3 t0 = normalize(cross(n, abs(n.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0))), b0 = cross(n, t0), t = cos(rot) * t0 + sin(rot) * b0, b = cross(n, t);
     float3 arm = corner.x * t + corner.y * b, pc = x + size * (corner.x * t + corner.y * b * (0.7 + 0.3 * h6));
-    if (!resting) pc += k.v.xyz * u.res.w * 0.5 * (dot(k.v.xyz, arm) > 0 ? 1 : -1);   // a short streak
+    if (!resting) pc += k.v.xyz * min(1.0, 6 / length(k.v.xyz)) * u.res.w * 0.5 * (dot(k.v.xyz, arm) > 0 ? 1 : -1);   // a short streak, however fast
     float r = length(pc); if (r > 0.992) pc *= 0.992 / r;
     float3 S; bool ok = lookAt(pc, camL, S); float vis = ok ? 1 : 0; float3 seg = pc - S;
     for (int i = 0; i < int(u.mix.z); i++) {   // behind a card, or the drift?
@@ -570,6 +603,7 @@ vertex FlakeOut globeFlakeVertex(uint vid [[vertex_id]], uint id [[instance_id]]
         float2 q = ((S + seg * tt).xy - u.rect[i].xy) / u.rect[i].zw; if (any(q <= 0) || any(q >= 1)) continue;
         vis *= 1 - layers[i].sample(edge, float2(q.x, 1 - q.y), level(0.5)).a * (u.layer[i].z > 0.5 ? 1 : u.layer[i].w);
     }
+    if (u.glitter.w > 0) vis *= exp(-0.5 * mistAt(u, pc, false) * length(seg));
     for (int i = 1; i <= 3; i++) { float3 q = pc - seg * (0.06 * float(i)); float2 tq = q.xz * 0.5 + 0.5; if (q.y < groundY(q.xz) + snow.sample(flat1, tq, level(0)).r * u.ball.w * (1 - top.sample(dots, tq, level(0)).g) - 0.004) vis = 0; }
     float3x3 R3 = turn(u); o.position = u.vp * float4(u.ball.xyz + R3 * S, 1); o.position.z -= 1e-4 * o.position.w;
     // White plastic lit from everywhere, with a glint of the room as it turns.
@@ -579,6 +613,8 @@ vertex FlakeOut globeFlakeVertex(uint vid [[vertex_id]], uint id [[instance_id]]
     float3 glint = envLod(env, R3 * reflect(vin, n), glitter ? 1.2 : 2.6), base = glitter ? u.glitter.rgb * 0.25 : float3(0.82 + 0.18 * h6);
     float3 col = base * L + glint * (glitter ? 0.9 : 0.06 + 0.5 * pow(1 - nv, 4.0)) * (glitter ? u.glitter.rgb * 3 : float3(1.2));
     float alpha = (f.kind == 1 ? 0.75 : 0.95) * vis; if (resting && !onPerson) alpha *= 0.32;   // mostly the drift shows
+    // Snow on the shoulders of someone who isn't there yet, or has gone, would hang in the air.
+    if (onPerson) for (int i = 0; i < int(u.mix.z); i++) if (u.layer[i].z < 0.5 && abs(x.z - u.layer[i].x) < u.layer[i].y + 0.01) alpha *= u.layer[i].w;
     o.color = float4(col, alpha); o.corner = corner; o.shape = float2(h5, f.kind);
     return o;
 }

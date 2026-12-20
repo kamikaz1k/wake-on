@@ -1,6 +1,15 @@
 import Foundation
 import simd
 
+/// A page turning the globe, by how far along the turn is. `yaw`: the stand and the glass, in
+/// radians, once round a page. `sway`: the scene inside, which leaves a little to one side and
+/// comes back from the other. `mist`: 0…1, the fine snow whirled up, most half way round.
+/// `clear`: how much of the photo and its people is there, 1…0: they go into the mist and the
+/// next come out of it.
+struct GlobeTurn: Equatable {
+    var yaw = 0.0, sway = 0.0, mist = 0.0, clear = 1.0
+}
+
 /// How the globe is held, and the liquid in it. Lengths are in ball radii (a 100 mm globe), so
 /// gravity is 196. Ported from scripts/globes/src/07_sim.js and 09_app.js.
 struct GlobeMotion {
@@ -9,9 +18,12 @@ struct GlobeMotion {
     /// Height of the ball's centre.
     let center0: Double
     private(set) var q = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
+    /// How what stands in the ball is turned. It floats: a page turns the stand and the glass
+    /// right round, and the scene only sways.
+    private(set) var inside = simd_quatd(ix: 0, iy: 0, iz: 0, r: 1)
     private(set) var pos = V.zero, center: V
     private var vel = V.zero, tilt = SIMD2<Double>.zero, tiltV = SIMD2<Double>.zero
-    private var lastQ: simd_quatd?, lastCenter: V, lastV = V.zero, smoothed = V.zero
+    private var lastQ: (glass: simd_quatd, inside: simd_quatd)?, lastCenter: V, lastV = V.zero, smoothed = V.zero
     private var shakeAt: Double?
     private var liquid = Liquid()
     /// The phone's own movement: acceleration in g, turning in radians a second.
@@ -23,15 +35,15 @@ struct GlobeMotion {
     var shaking: Bool { shakeAt != nil }
 
     /// Standing still, for Reduce Motion: the page still has to face you.
-    mutating func rest(yaw: Double) {
-        (q, pos, vel, center) = (simd_quatd(angle: yaw, axis: V(0, 1, 0)), .zero, .zero, V(0, center0, 0))
+    mutating func rest(_ turn: GlobeTurn) {
+        (q, inside) = (simd_quatd(angle: turn.yaw, axis: V(0, 1, 0)), simd_quatd(angle: turn.sway, axis: V(0, 1, 0)))
+        (pos, vel, center) = (.zero, .zero, V(0, center0, 0))
         (tilt, tiltV, shakeAt, lastQ, lastCenter, lastV) = (.zero, .zero, nil, nil, center, .zero)
     }
 
     private static func smooth(_ a: Double, _ b: Double, _ x: Double) -> Double { let t = min(max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t) }
 
-    /// `yaw`: how far the pages have turned it.
-    mutating func step(_ dt: Double, yaw: Double) -> [SIMD4<Float>] {
+    mutating func step(_ dt: Double, _ turn: GlobeTurn) -> [SIMD4<Float>] {
         var wanted = V.zero, lean = SIMD2<Double>.zero, twist = 0.0
         if let t = shakeAt {
             // A hand picking it up, swirling and rocking it, and putting it down.
@@ -48,18 +60,19 @@ struct GlobeMotion {
         tilt += tiltV * dt
         if pos.y < 0 { pos.y = 0; if vel.y < 0 { vel.y *= -0.25 } }
         let tip = simd_quatd(angle: tilt.y, axis: V(0, 0, 1)) * simd_quatd(angle: tilt.x, axis: V(1, 0, 0))
-        q = simd_normalize(tip * simd_quatd(angle: yaw + twist, axis: V(0, 1, 0)))
+        q = simd_normalize(tip * simd_quatd(angle: turn.yaw + twist, axis: V(0, 1, 0)))
+        inside = simd_normalize(tip * simd_quatd(angle: turn.sway + twist, axis: V(0, 1, 0)))
         center = pos + tip.act(V(0, center0, 0))
-        var spin = V.zero
-        if let lastQ { let d = q * lastQ.inverse; spin = d.imag * (d.real < 0 ? -2 : 2) / dt }
+        func spin(_ now: simd_quatd, _ before: simd_quatd) -> V { let d = now * before.inverse; return d.imag * (d.real < 0 ? -2 : 2) / dt }
+        let glass = lastQ.map { spin(q, $0.glass) } ?? .zero, frame = lastQ.map { spin(inside, $0.inside) } ?? .zero
         let v = (center - lastCenter) / dt
         smoothed = simd_mix(smoothed, (v - lastV) / dt, V(repeating: 0.5))
         // The hand is never quite still; that isn't a shake.
         let felt = simd_length(phone.acceleration), push = felt > 0.06 ? phone.acceleration * ((felt - 0.06) / felt) * Self.gravity : .zero
         var acc = smoothed + push
         if simd_length(acc) > 900 { acc *= 900 / simd_length(acc) }
-        (lastQ, lastCenter, lastV) = (q, center, v)
-        return liquid.step(dt, spin: spin + phone.turning, acc: acc, inverse: q.inverse)
+        (lastQ, lastCenter, lastV) = ((q, inside), center, v)
+        return liquid.step(dt, spin: glass + phone.turning, frame: frame + phone.turning, acc: acc, gust: turn.mist, inverse: inside.inverse)
     }
 
     /// A few numbers instead of a fluid: eight shells that lag the glass, the circulation their
@@ -76,8 +89,11 @@ struct GlobeMotion {
             return l > 1e-6 ? v / l : V(0, 1, 0)
         }
 
-        /// Returns the rows of `GlobeF` in GlobeShaders.metal, in the ball's own frame.
-        mutating func step(_ dt: Double, spin: V, acc: V, inverse: simd_quatd) -> [SIMD4<Float>] {
+        /// `spin`: how the glass turns, which is what drags the liquid round. `frame`: how the
+        /// scene inside turns, which is where the snow is kept and drawn. Returns the rows of
+        /// `GlobeF` in GlobeShaders.metal, in the scene's frame. `gust`: 0…1, the weather a page
+        /// turning brings, however slowly a finger turns it.
+        mutating func step(_ dt: Double, spin: V, frame scene: V, acc: V, gust: Double, inverse: simd_quatd) -> [SIMD4<Float>] {
             time += dt; frame = (frame + 1).truncatingRemainder(dividingBy: 4096)
             let up = V(0, 1, 0), push = simd_cross(up, acc) * 0.10, old = shells
             var stirred = 0.0
@@ -91,7 +107,7 @@ struct GlobeMotion {
                 stirred += speed * speed * rate * r * r * 0.05
             }
             let jolt = simd_length(acc)
-            stirred += jolt * 0.004
+            stirred += jolt * 0.004 + gust * 0.5
             large += dt * (stirred - large / 2.6)
             small += dt * (0.7 * stirred + 0.45 * large / 2.6 - small / 0.95)
             let a1 = min(large.squareRoot(), 2.2), a2 = min(small.squareRoot(), 2.2), drift = dt * (0.12 + 1.2 * (a1 + a2))
@@ -118,18 +134,18 @@ struct GlobeMotion {
                 b.g *= exp(-dt / b.life) * b.size * b.size / wide
                 b.size = wide.squareRoot()
                 let shell = min(Int(simd_length(b.c) * 8), 7)
-                b.c += simd_cross(inverse.act(shells[shell] - spin), b.c) * dt
+                b.c += simd_cross(inverse.act(shells[shell] - scene), b.c) * dt
                 if simd_length(b.c) > 0.62 { b.c *= 0.62 / simd_length(b.c) }
                 vortices[i] = b
             }
             func row(_ v: V, _ w: Double = 0) -> SIMD4<Float> { SIMD4(Float(v.x), Float(v.y), Float(v.z), Float(w)) }
-            var rows = shells.map { row(inverse.act($0 - spin)) }
+            var rows = shells.map { row(inverse.act($0 - scene)) }
             rows += [row(hill), row(along, circulation)]
             rows += vortices.map { row($0.c, $0.size) }
             rows += vortices.map { row($0.g) }
             rows += [row(V(a1 + 0.012, a2 + 0.0072, min(a1 + a2, 1.5) * 0.5), time), row(off1), row(off2)]
             let pull = inverse.act(V(0, -GlobeMotion.gravity, 0) - acc) / GlobeMotion.gravity
-            rows += [row(pull, dt), row(inverse.act(spin), frame)]
+            rows += [row(pull, dt), row(inverse.act(scene), frame), row(inverse.act(spin - scene))]
             return rows
         }
     }
