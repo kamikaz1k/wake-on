@@ -46,8 +46,7 @@ final class StoryRenderer {
     private var engravings: [String: MTLTexture] = [:]
     private lazy var empty = kit.flatMap { GlobeInside(photo: nil, people: nil, trees: $0.trees, device: device) }
     /// How much of the screen's detail the live globe is drawn in, as the phone can keep up.
-    private(set) var detail = 0.62
-    private var pace = 0.0, changed = 0.0
+    private var pace = GlobePace(), lastFrame = 0.0
 
     func shake() { scene?.shake() }
     func feel(acceleration: SIMD3<Double>, turning: SIMD3<Double>) { scene?.feel(acceleration: acceleration, turning: turning) }
@@ -61,28 +60,21 @@ final class StoryRenderer {
         let (photo, words) = stage.contents(moment.index), standing = photo.flatMap { insides[$0] }
         let seen = standing.map { film != nil ? 1 : StoryStage.ease((now - $0.since) / Self.fade) } ?? 0
         if engravings[words] == nil, let image = globe.design.engraving(words) { engravings[words] = GlobeInside.texture(device, image) }
-        let scale = film == nil ? detail : 1
+        let scale = film == nil ? pace.detail : 1
         guard let texture = globe.draw(standing?.inside ?? empty, seen: seen, words: engravings[words], yaw: moment.yaw, dt: dt,
                                        width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, into: commands) else { return }
         pictures["globe"] = Picture(texture: texture, since: film == nil ? sceneSince : -.infinity)
         if film == nil {
             commands.addCompletedHandler { [weak self] buffer in
                 let spent = buffer.gpuEndTime - buffer.gpuStartTime
-                Task { @MainActor in self?.keepPace(spent) }
+                Task { @MainActor in self?.pace.spent(spent) }
             }
+            let before = pace.detail
+            if pace.frame(after: now - lastFrame) {
+                VoiceSessionController.appLog(String(format: "story_globe gpu_ms=%.1f late=%.2f detail=%.2f->%.2f", pace.lastSpent * 1000, pace.lastLate, before, pace.detail))
+            }
+            lastFrame = now
         }
-    }
-
-    /// Less detail if the phone can't draw it sixty times a second, more if it easily can.
-    private func keepPace(_ spent: Double) {
-        pace = pace == 0 ? spent : pace * 0.95 + spent * 0.05
-        let now = CACurrentMediaTime()
-        guard now - changed > 1.5 else { return }
-        let wanted = pace > 0.0135 ? max(detail * 0.88, 0.4) : pace < 0.007 ? min(detail * 1.1, 0.8) : detail
-        changed = now
-        guard wanted != detail else { return }
-        VoiceSessionController.appLog(String(format: "story_globe gpu_ms=%.1f detail=%.2f->%.2f", pace * 1000, detail, wanted))
-        (detail, pace) = (wanted, 0)
     }
 
     /// Gets the book's style ready, and lets go of what another one needed.
@@ -106,7 +98,7 @@ final class StoryRenderer {
         pictures["globe-before"] = pictures["globe"]
         pictures["globe"] = nil
         engravings = [:]
-        (sceneSince, pace, changed) = (CACurrentMediaTime(), 0, CACurrentMediaTime())
+        sceneSince = CACurrentMediaTime()
     }
 
     /// `still`: no fade, for words that change while they show.
@@ -220,4 +212,37 @@ final class StoryRenderer {
         texture?.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &zero, bytesPerRow: 4)
         return texture
     }()
+}
+
+/// How much detail the live globe is drawn in: as much as can be had without missing frames. The
+/// GPU's own time says little, as its clock slows down whenever it has time left (an iPhone took
+/// 16 ms at any detail), so less detail takes both: frames that come late, and a busy GPU.
+struct GlobePace {
+    private(set) var detail = 0.7, lastSpent = 0.0, lastLate = 0.0
+    /// Not to be tried again, once it was too much.
+    private var most = 0.9
+    private var frames = 0, late = 0, calm = 0, busy = 0.0
+
+    mutating func spent(_ seconds: Double) { busy = busy == 0 ? seconds : busy * 0.9 + seconds * 0.1 }
+
+    /// True when the detail has just changed.
+    mutating func frame(after interval: Double) -> Bool {
+        // Longer than that, the app was doing something else.
+        guard interval < 0.25 else { return false }
+        frames += 1
+        if interval > 0.025 { late += 1 }
+        guard frames >= 90 else { return false }
+        let before = detail
+        (lastSpent, lastLate) = (busy, Double(late) / Double(frames))
+        if lastLate > 0.15, busy > 0.013 {
+            most = detail * 0.95
+            detail = max(detail * 0.85, 0.45)
+            calm = 0
+        } else if lastLate < 0.03 {
+            calm += 1
+            if calm >= 3 { detail = max(detail, min(detail * 1.12, most)); calm = 0 }
+        }
+        (frames, late) = (0, 0)
+        return detail != before
+    }
 }

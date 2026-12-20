@@ -95,11 +95,25 @@ enum StoryArt {
         context.render(mask.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: mask.extent)]),
                        toBitmap: &average, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
         guard (0.06...0.80).contains(Double(average[0]) / 255) else { return nil }
+        return trimmed(photo, to: mask)
+    }
+
+    /// What the mask shows, with a fine paper edge. The mask is found at a lower resolution, so its
+    /// outline has steps: blurring it and cutting again a little further in rounds them off, and
+    /// loses the sliver of background round people's hair.
+    static func trimmed(_ photo: CGImage, to mask: CIImage) -> CGImage? {
+        let source = CIImage(cgImage: photo), extent = source.extent
+        func cut(_ image: CIImage, blur: Double, at level: Double, sharpness: Double) -> CIImage {
+            let gain = CIVector(x: sharpness, y: 0, z: 0, w: 0), bias = 0.5 - level * sharpness
+            return image.clampedToExtent().applyingGaussianBlur(sigma: blur).cropped(to: extent).applyingFilter("CIColorMatrix", parameters: [
+                "inputRVector": gain, "inputGVector": gain, "inputBVector": gain, "inputBiasVector": CIVector(x: bias, y: bias, z: bias, w: 0),
+            ]).applyingFilter("CIColorClamp")
+        }
+        let inner = cut(mask, blur: 3.5, at: 0.58, sharpness: 3.5), outer = cut(mask, blur: 3.5, at: 0.27, sharpness: 3.5)
         let clear = CIImage(color: .clear).cropped(to: extent)
         let paper = CIImage(color: CIColor(red: 0.99, green: 0.98, blue: 0.95)).cropped(to: extent)
-        let wide = mask.applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: 7]).applyingGaussianBlur(sigma: 1).cropped(to: extent)
-        let edge = paper.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: clear, kCIInputMaskImageKey: wide])
-        let people = source.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: edge, kCIInputMaskImageKey: mask])
+        let edge = paper.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: clear, kCIInputMaskImageKey: outer])
+        let people = source.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: edge, kCIInputMaskImageKey: inner])
         return context.createCGImage(people, from: extent)
     }
 

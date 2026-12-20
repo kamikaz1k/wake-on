@@ -70,6 +70,43 @@ final class StoryBookTests: XCTestCase {
         }
     }
 
+    /// An iPhone's GPU takes as long as it's given, so its time alone must not cost detail.
+    func testTheGlobeKeepsItsDetailUntilFramesAreLate() {
+        var pace = GlobePace()
+        for _ in 0..<1980 { pace.spent(0.016); _ = pace.frame(after: 1 / 60) }
+        XCTAssertEqual(pace.detail, 0.9, accuracy: 0.001)
+        for _ in 0..<90 { pace.spent(0.02); _ = pace.frame(after: 1 / 30) }
+        let less = pace.detail
+        XCTAssertLessThan(less, 0.8)
+        for _ in 0..<1980 { pace.spent(0.016); _ = pace.frame(after: 1 / 60) }
+        XCTAssertLessThan(pace.detail, 0.9, "what was too much isn't tried again")
+        XCTAssertGreaterThanOrEqual(pace.detail, less)
+    }
+
+    /// A mask with steps in it gives a smooth outline, and the paper round it is only a thin line.
+    func testCutOutsHaveAFineSmoothEdge() throws {
+        let side = 512, steps = 8, photo = try XCTUnwrap(StoryArt.canvas(side, side)), small = try XCTUnwrap(StoryArt.canvas(side, side))
+        photo.setFillColor(UIColor.red.cgColor)
+        photo.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        small.setFillColor(UIColor.black.cgColor)
+        small.fill(CGRect(x: 0, y: 0, width: side, height: side))
+        small.setFillColor(UIColor.white.cgColor)
+        for y in stride(from: 0, to: side, by: steps) { for x in stride(from: 0, to: side, by: steps) where hypot(Double(x - 256), Double(y - 256)) < 150 {
+            small.fill(CGRect(x: x, y: y, width: steps, height: steps))
+        } }
+        let cut = try XCTUnwrap(StoryArt.trimmed(XCTUnwrap(photo.makeImage()), to: CIImage(cgImage: XCTUnwrap(small.makeImage()))))
+        let canvas = try XCTUnwrap(StoryArt.canvas(side, side))
+        canvas.draw(cut, in: CGRect(x: 0, y: 0, width: side, height: side))
+        let data = try XCTUnwrap(canvas.data).assumingMemoryBound(to: UInt8.self)
+        // Along the middle row from the left: nothing, a little paper, then the photo.
+        let row = (0..<256).map { x in (green: data[(256 * side + x) * 4 + 1], alpha: data[(256 * side + x) * 4 + 3]) }
+        let paper = row.filter { $0.green > 110 }.count
+        XCTAssertTrue((1...5).contains(paper), "\(paper) pixels of paper")
+        XCTAssertEqual(row[0].alpha, 0)
+        XCTAssertEqual(row[200].alpha, 255)
+        XCTAssertGreaterThan(row.filter { (30...225).contains($0.alpha) }.count, 1, "soft, not a staircase")
+    }
+
     @MainActor
     func testAShortFilmHasPictureAndSound() async throws {
         let renderer = try XCTUnwrap(StoryRenderer())
