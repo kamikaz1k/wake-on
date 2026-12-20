@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /* Packs the storybook's trim into Resources/Globes/trim.globe, the same kind of file as the
    globes (UInt32 length of the JSON, the JSON, raw-deflated parts): the garland and the tree's
-   page as Blender drew them (garland.js, tree.js), the crystals (crystal.js) and the rooms' light.
-     node pack.js <folder of renders>
+   page as Blender drew them (garland.js, tree.js), the glass ornament (ornament.js), the crystals
+   (crystal.js) and the rooms' light. And theatre.globe: what stands inside every globe (theatre.js).
+     node pack.js <folder of renders, with g, t, o and i inside>
    Photographs go in as JPEG, deflated like the rest so one reader does. */
 'use strict';
 const fs = require('fs'), path = require('path'), zlib = require('zlib'), { execFileSync } = require('child_process');
@@ -21,7 +22,10 @@ function jpeg(rgb, w, h, q) {
   const data = run(['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${w}x${h}`, '-i', tmp, '-q:v', String(q), '-pix_fmt', 'yuvj444p', '-f', 'mjpeg', '-']); fs.unlinkSync(tmp); return data;
 }
 /* Light spreads a little in a lens: a soft copy added to itself. */
-function bloom(v, w, h, radius, amount) {
+function bloom(v, w, h, radius, amount, wrap) {
+  // `wrap`: the picture repeats sideways, and so must its glow.
+  if (wrap) { const wide = new Float32Array((w + 2 * w) * h); for (let y = 0; y < h; y++) for (let x = 0; x < 3 * w; x++) wide[y * 3 * w + x] = v[y * w + x % w];
+    const all = bloom(wide, 3 * w, h, radius, amount, false); return v.map((_, i) => all[Math.floor(i / w) * 3 * w + w + i % w]); }
   const a = Float32Array.from(v), b = new Float32Array(a.length);
   for (let pass = 0; pass < 3; pass++) {
     for (let y = 0; y < h; y++) { let s = 0; for (let x = -radius; x < w; x++) { if (x + radius < w) s += a[y * w + x + radius]; if (x - radius - 1 >= 0) s -= a[y * w + x - radius - 1]; if (x >= 0) b[y * w + x] = s / (2 * radius + 1); } }
@@ -30,8 +34,8 @@ function bloom(v, w, h, radius, amount) {
   return v.map((x, i) => x + amount * a[i]);
 }
 /* Three renders, each of every third bulb alone, as the red, green and blue of one picture. */
-function lights(files, w, gain, glow) {
-  let h = 0; const planes = files.map(f => { const p = pixels(f, w, 3); h = p.h; const v = new Float32Array(w * h); for (let i = 0; i < w * h; i++) v[i] = gain * (0.35 * p.data[i * 3] + 0.5 * p.data[i * 3 + 1] + 0.15 * p.data[i * 3 + 2]) / 255; return bloom(v, w, h, glow, 0.75); });
+function lights(files, w, gain, glow, wrap) {
+  let h = 0; const planes = files.map(f => { const p = pixels(f, w, 3); h = p.h; const v = new Float32Array(w * h); for (let i = 0; i < w * h; i++) v[i] = gain * (0.35 * p.data[i * 3] + 0.5 * p.data[i * 3 + 1] + 0.15 * p.data[i * 3 + 2]) / 255; return bloom(v, w, h, glow, 0.75, wrap); });
   const rgb = Buffer.alloc(w * h * 3);
   for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(255 * Math.min(1, planes[c % planes.length][i]));
   return { w, h, data: jpeg(rgb, w, h, 4) };
@@ -45,32 +49,32 @@ const r = f => path.join(renders, f);
 { const g = pixels(r('g/garland-base.png'), 2048), rgb = Buffer.alloc(g.w * g.h * 3), alpha = Buffer.alloc(g.w * g.h);
   for (let i = 0; i < g.w * g.h; i++) { const a = g.data[i * 4 + 3]; alpha[i] = a; for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(g.data[i * 4 + c] * a / 255); }
   put('garland', jpeg(rgb, g.w, g.h, 3), g.w, g.h); put('garlandAlpha', alpha, g.w, g.h);
-  const l = lights(['a', 'b', 'c'].map(k => r(`g/garland-light-${k}.png`)), 1024, 1.25, 6); put('garlandLights', l.data, l.w, l.h); }
+  const l = lights(['a', 'b', 'c'].map(k => r(`g/garland-light-${k}.png`)), 1024, 1.25, 6, true); put('garlandLights', l.data, l.w, l.h); }
 // The tree's page.
 { const t = pixels(r('t/tree-base.png'), 1440, 3); put('scene', jpeg(t.data, t.w, t.h, 3), t.w, t.h);
   const l = lights(['a', 'b', 'c'].map(k => r(`t/tree-light-${k}.png`)), 720, 1.3, 5); put('sceneLights', l.data, l.w, l.h);
-  const s = lights([r('t/tree-star.png')], 720, 1.0, 6); put('sceneStar', s.data, s.w, s.h); }
+  const s = lights([r('t/tree-star.png')], 720, 0.55, 9); put('sceneStar', s.data, s.w, s.h); }
 
-// The crystals: for the ball and each snowflake, a tile of facets (normal x, y, edge, cover) and a
-// tile of where light comes from (direction x, y, z and how much; grey with the photo's share
-// where it comes from the photo). The ball also says where on the photo, for red and for blue.
-const AW = 2048, AH = 512, atlas = Buffer.alloc(AW * AH * 4), tiles = {};
+// The ornament a photo hangs in, with a gold ring and tag and with silver ones, side by side:
+// colour over black and how much of it there is, as the garland.
+{ const sides = ['gold', 'silver'].map(k => pixels(r(`o/ornament-${k}.png`), 440)), w = 880, h = sides[0].h, rgb = Buffer.alloc(w * h * 3), alpha = Buffer.alloc(w * h);
+  sides.forEach((g, k) => { for (let y = 0; y < h; y++) for (let x = 0; x < 440; x++) { const i = y * 440 + x, o = y * w + k * 440 + x, a = g.data[i * 4 + 3]; alpha[o] = a; for (let c = 0; c < 3; c++) rgb[o * 3 + c] = Math.round(g.data[i * 4 + c] * a / 255); } });
+  put('ornament', jpeg(rgb, w, h, 3), w, h); put('ornamentAlpha', alpha, w, h); }
+
+// The crystals: for each snowflake and the tree's star, a tile of facets (normal x, y, edge,
+// cover) and beside it a tile of where light comes from (direction x, y, z and how much).
+const AW = 1024, AH = 768, atlas = Buffer.alloc(AW * AH * 4), tiles = {};
 function tile(name, m, x0, y0) {
   const n = m.size; tiles[name] = [x0, y0, n];
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const k = j * n + i, a = ((y0 + j) * AW + x0 + i) * 4, b = ((y0 + j) * AW + x0 + n + i) * 4, byte = v => Math.round(255 * Math.min(1, Math.max(0, v)));
     atlas[a] = byte(m.n[k * 2] * 0.5 + 0.5); atlas[a + 1] = byte(m.n[k * 2 + 1] * 0.5 + 0.5); atlas[a + 2] = byte(m.edge[k]); atlas[a + 3] = byte(m.alpha[k]);
-    const photo = m.photo[k] > 0;
-    for (let c = 0; c < 3; c++) atlas[b + c] = photo ? 128 : byte(m.dir[k * 3 + c] * 0.5 + 0.5);
-    atlas[b + 3] = byte(photo ? m.photo[k] : m.weight[k]);
+    for (let c = 0; c < 3; c++) atlas[b + c] = byte(m.dir[k * 3 + c] * 0.5 + 0.5);
+    atlas[b + 3] = byte(m.weight[k]);
   }
 }
-const ball = C.ball(512); tile('ball', ball, 0, 0);
-C.FLAKES.forEach((_, i) => tile('flake' + i, C.flake(i, 256), (i % 2) * 512 + 1024, Math.floor(i / 2) * 256));
+C.FLAKES.forEach((_, i) => tile('flake' + i, C.flake(i, 256), (i % 2) * 512, Math.floor(i / 2) * 256));
 put('crystal', atlas, AW, AH);
-{ const uv = new Uint16Array(512 * 512 * 4), word = v => Math.round(65535 * Math.min(1, Math.max(0, v * 0.5 + 0.5)));
-  for (let k = 0; k < 512 * 512; k++) { uv[k * 4] = word(ball.uvR[k * 2]); uv[k * 4 + 1] = word(-ball.uvR[k * 2 + 1]); uv[k * 4 + 2] = word(ball.uvB[k * 2]); uv[k * 4 + 3] = word(-ball.uvB[k * 2 + 1]); }
-  put('crystalPhoto', Buffer.from(uv.buffer), 512, 512); }
 // Every room's light, one under the other.
 { const names = Object.keys(C.ROOMS), all = Buffer.concat(names.map(s => Buffer.from(C.roomBytes(C.room(s))))); put('rooms', all, 256, 128 * names.length); }
 
@@ -81,3 +85,20 @@ fs.writeFileSync(out, Buffer.concat([head, json, ...chunks]));
 console.log(out, (fs.statSync(out).size / 1e6).toFixed(2), 'MB');
 for (const [k, v] of Object.entries(parts)) console.log(' ', k, v.w + 'x' + v.h, (v.length / 1e3).toFixed(0), 'kB');
 console.log('StoryStage: star', tree.star.map(v => v.toFixed(3)).join(', '), '\nhooks', JSON.stringify(tree.hooks));
+
+// What stands inside every globe (theatre.js), in the file GlobeInside.Trees reads: each layer's
+// colour and its glow, 768 square, and where its top is, for snow to lie on.
+{ const info = JSON.parse(fs.readFileSync(path.join(__dirname, 'theatre.json'), 'utf8')), N = 768, list = {}, blobs = []; let to = 0;
+  const add = (name, data) => { const z = zlib.deflateRawSync(data, { level: 9 }); list[name] = { at: to, length: z.length, bytes: data.length, w: N, h: N, scale: 1 }; blobs.push(z); to += z.length; };
+  const square = file => run(['-i', file, '-vf', `scale=${N}:${N}:flags=lanczos`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-']);
+  for (const L of info.layers) {
+    const c = square(r(`i/${L.name}.png`)), g = square(r(`i/${L.name}-glow.png`)), color = Buffer.alloc(N * N * 4), glow = Buffer.alloc(N * N * 4);
+    for (let i = 0; i < N * N; i++) { const a = c[i * 4 + 3], b = Math.min(g[i * 4 + 3], a);
+      for (let k = 0; k < 3; k++) { color[i * 4 + k] = Math.round(c[i * 4 + k] * a / 255); glow[i * 4 + k] = Math.round(g[i * 4 + k] * b / 255); } color[i * 4 + 3] = a; glow[i * 4 + 3] = b; }
+    L.tops = Array.from({ length: 256 }, (_, k) => { const u = ((k + 0.5) / 128 - 1 - L.rect[0]) / L.rect[2]; if (u < 0 || u >= 1) return -9; const x = Math.floor(u * N);
+      for (let y = 0; y < N; y++) if (color[(y * N + x) * 4 + 3] > 128) return +(L.rect[1] + L.rect[3] * (1 - y / N)).toFixed(4); return -9; });
+    add(L.name, color); add(L.name + 'Glow', glow);
+  }
+  const json = Buffer.from(JSON.stringify({ layers: info.layers, lights: info.lights, parts: list })), head = Buffer.alloc(4), file = path.join(__dirname, '../../Resources/Globes/theatre.globe');
+  head.writeUInt32LE(json.length); fs.writeFileSync(file, Buffer.concat([head, json, ...blobs]));
+  console.log(file, (fs.statSync(file).size / 1e6).toFixed(2), 'MB'); }

@@ -75,12 +75,13 @@ function navette(a, b, w, o) {
   return stone([at(0, 0), at(0.2, 0.42), at(0.5, 0.5), at(0.8, 0.42), at(1, 0), at(0.8, -0.42), at(0.5, -0.5), at(0.2, -0.42)], o);
 }
 const polygon = (c, r, sides, turn = 0, o) => stone(Array.from({ length: sides }, (_, i) => { const a = turn + i / sides * 2 * Math.PI; return [c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)]; }), o);
-/* The same stones on all six arms. `arm` lists stones for the arm pointing up. */
-function six(arm, centre) {
+/* The same stones on every arm. `arm` lists stones for the arm pointing up. */
+function round(arms, arm, centre) {
   const stones = centre.slice();
-  for (let k = 0; k < 6; k++) for (const s of arm) stones.push({ ...s, edges: s.edges.map(e => ({ p: spin(e.p, k * Math.PI / 3), n: spin(e.n, k * Math.PI / 3) })) });
+  for (let k = 0; k < arms; k++) for (const s of arm) stones.push({ ...s, edges: s.edges.map(e => ({ p: spin(e.p, k * 2 * Math.PI / arms), n: spin(e.n, k * 2 * Math.PI / arms) })) });
   return stones;
 }
+const six = (arm, centre) => round(6, arm, centre);
 const up = (r0, r1, w, o) => navette([0, r0], [0, r1], w, o);
 const twig = (at, angle, length, w, o) => [1, -1].map(side => navette([0, at], [side * length * Math.sin(angle), at + length * Math.cos(angle)], w, o));
 const FLAKES = [
@@ -92,6 +93,8 @@ const FLAKES = [
   six([up(0.10, 0.62, 0.12), polygon([0, 0.80], 0.18, 4, 0, { top: 0.06 }), ...twig(0.26, 0.95, 0.21, 0.10), ...twig(0.42, 0.95, 0.27, 0.105), ...twig(0.58, 0.95, 0.16, 0.09)], [polygon([0, 0], 0.13, 6, 0)]),
   // A big six-sided stone, with a stone at the end of each arm.
   six([up(0.33, 0.70, 0.15), polygon([0, 0.82], 0.16, 6, Math.PI / 6, { top: 0.07 }), ...twig(0.50, 1.2, 0.19, 0.10)], [polygon([0, 0], 0.36, 6, Math.PI / 6, { top: 0.12, slope: 0.7 }), polygon([0, 0], 0.16, 6, 0, { top: 0.17, slope: 1.2 })]),
+  // Not a snowflake: the star on top of the tree, five long stones round a five-sided one.
+  round(5, [up(0.04, 0.99, 0.50, { top: 0.13, slope: 0.8 })], [polygon([0, 0], 0.30, 5, Math.PI / 2 + Math.PI / 5, { top: 0.19, slope: 0.9 })]),
 ];
 
 /* Height of the front (or back) at a point, and which facet: 0 outside. */

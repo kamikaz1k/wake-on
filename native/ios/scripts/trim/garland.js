@@ -52,12 +52,15 @@ kept.forEach((P, i) => {
   }
 });
 
-/* The room: a soft lamp from the upper left in front, a little from below, light through from behind. */
-const lamp = (name, power, size, loc, rot, color = [1, 1, 1]) => {
-  const l = bpy.data.lights.new(name, 'AREA'); l.energy = power; l.size = size; l.color = color;
-  const ob = bpy.data.objects.new(name, l); scene.collection.objects.link(ob); ob.location = loc; ob.rotation_euler = rot; return ob;
-};
-const room = [lamp('Key', 330, 1.6, [-0.7, -1.9, 0.9], [1.05, 0, -0.35]), lamp('Fill', 14, 2.5, [0.9, -1.6, -1.2], [2.1, 0, 0.5]), lamp('Back', 130, 1.5, [0.2, 0.9, 0.7], [-0.9, 0, 0])];
+/* The room: a soft lamp from the upper left in front, a little from below, light through from
+   behind. Each stands once a tile, nine in a row, so the light repeats as the fir does and two
+   tiles meet without a seam. */
+const copies = [-4, -3, -2, -1, 0, 1, 2, 3, 4], share = 1 / 2.37;
+const lamp = (name, power, size, loc, rot, color = [1, 1, 1]) => copies.map(k => {
+  const l = bpy.data.lights.new(name + k, 'AREA'); l.energy = power * share; l.size = size; l.color = color;
+  const ob = bpy.data.objects.new(name + k, l); scene.collection.objects.link(ob); ob.location = [loc[0] + k * tile, loc[1], loc[2]]; ob.rotation_euler = rot; return ob;
+});
+const room = [...lamp('Key', 330, 1.6, [-0.7, -1.9, 0.9], [1.05, 0, -0.35]), ...lamp('Fill', 14, 2.5, [0.9, -1.6, -1.2], [2.1, 0, 0.5]), ...lamp('Back', 130, 1.5, [0.2, 0.9, 0.7], [-0.9, 0, 0])];
 const world = bpy.data.worlds.new('Room'); scene.world = world; world.use_nodes = true;
 const sky = world.node_tree.nodes.get('Background'); sky.inputs.get('Color').default_value = [0.6, 0.65, 0.75, 1]; sky.inputs.get('Strength').default_value = 0.035;
 

@@ -159,3 +159,42 @@ export function cycles(width, height, samples) {
   s.render.film_transparent = true; s.render.image_settings.file_format = 'PNG'; s.render.image_settings.color_mode = 'RGBA';
   return s;
 }
+
+/* A fir two metres tall at the origin: boughs in whorls up the trunk, shorter and steeper towards
+   the top, each a row of sprays. Returns its timber (still to upload), the ends of its boughs,
+   where its sprays end, how many there are, and the objects. */
+export function fir(R, sprays, height = 2.0, name = 'T') {
+  const timber = new Shape(), tips = [], stations = [];
+  timber.tube([0, 0, -0.1], [0, 0, height * 0.6], 0.035, 0.018, 0, 8); timber.tube([0, 0, height * 0.6], [0, 0, height], 0.018, 0.005, 0, 8);
+  let n = 0; const made = [], put = (...a) => { const ob = place(...a); made.push(ob); return ob; };
+  function bough(z, azimuth, L, rise) {
+    const out = [Math.cos(azimuth), Math.sin(azimuth), 0], side = [-out[1], out[0], 0];
+    const at = s => [out[0] * L * s, out[1] * L * s, z + L * ((Math.tan(rise) - 0.18) * s + 0.24 * s * s)];
+    const along = s => norm(sub(at(s + 0.01), at(s - 0.01)));
+    for (let i = 0; i < 8; i++) timber.tube(at(i / 8), at((i + 1) / 8), 0.009 * (1 - i / 9), 0.009 * (1 - (i + 1) / 9), 0, 4);
+    const step = 0.05 / L;
+    let k = 0;
+    for (let s = 0.10 + R() * step; s < 0.97; s += step * (0.8 + 0.4 * R()), k++) {
+      const t = along(s), up = norm(cross(side, t)), way = k % 2 ? 1 : -1;
+      const dir = norm(add(turn(t, up, way * (0.75 + 0.35 * R())), mul(up, 0.25 * (R() - 0.3))));
+      const scale = (0.55 + 0.5 * (1 - s)) * (0.85 + 0.3 * R()) * Math.min(1, 0.45 + L * 1.6), P = at(s);
+      put(sprays[Math.floor(R() * 4)], name + n++, P, dir, norm(add(up, mul(side, 0.4 * (R() - 0.5)))), scale);
+      // Some stand up from the bough or hang under it, so it isn't a flat plate.
+      if (R() < 0.6) put(sprays[Math.floor(R() * 4)], name + n++, P, norm(add(t, mul(up, (R() < 0.7 ? 1 : -1) * (0.5 + 0.5 * R())))), side, scale * 0.8);
+      stations.push({ P: add(P, mul(dir, 0.11 * scale)), out });
+    }
+    const end = at(0.97), t = along(0.97);
+    put(sprays[Math.floor(R() * 4)], name + n++, end, t, norm(cross(side, t)), 0.7 * Math.min(1, 0.45 + L * 1.6));
+    tips.push({ P: add(end, mul(t, 0.10)), out, L });
+  }
+  const whorls = 23;
+  for (let k = 0; k < whorls; k++) {
+    const u = k / (whorls - 1), z = 0.18 + 1.74 * Math.pow(u, 0.95), L = 0.68 * Math.pow(1 - (z - 0.15) / 1.80, 0.9) + 0.03, count = Math.round(7 - 3 * u), turnBy = R() * 6;
+    for (let i = 0; i < count; i++) bough(z + 0.03 * (R() - 0.5), turnBy + (i + 0.3 * (R() - 0.5)) / count * 2 * Math.PI, L * (0.85 + 0.3 * R()), -0.20 + 1.0 * Math.pow(u, 1.3) + 0.3 * (R() - 0.5));
+    // Shorter ones between, so the trunk doesn't show.
+    if (k < whorls - 1) for (let i = 0; i < 7; i++) bough(z + 0.02 + 0.05 * R(), R() * 6.28, L * (0.35 + 0.45 * R()), 0.1 + 1.0 * Math.pow(u, 1.3) + 0.5 * (R() - 0.5));
+  }
+  put(sprays[0], name === 'T' ? 'Leader' : name + 'Leader', [0, 0, height - 0.15], [0, 0, 1], [1, 0, 0], 0.7);
+  timber.tube([0, 0, height - 0.02], [0, 0, height + 0.04], 0.004, 0.004, 0);
+  return { timber, tips, stations, count: n, objects: made };
+}

@@ -69,7 +69,7 @@ final class StoryTrimTests: XCTestCase {
 
     /// Draws a moment of the book; returns its pixels (blue, green, red, alpha) and width.
     private func draw(_ renderer: StoryRenderer, _ book: StoryBook, _ globe: GlobeScene?, at position: Double, t: Double = 43, sinceEnd: Double = -1,
-                      height: Double = StoryTrimTests.phone, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
+                      height: Double = StoryTrimTests.phone, blur: Double = 0, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
         let w = saving ? 1320 : 330, h = Int((Double(w) * height).rounded())
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: w, height: h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
@@ -78,7 +78,15 @@ final class StoryTrimTests: XCTestCase {
         pass.colorAttachments[0].texture = target
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
-        let draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { renderer.has($0) || $0 == "globe" ? 1 : 0 }
+        var draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { renderer.has($0) || $0 == "globe" ? 1 : 0 }
+        // Out of focus, as the stage will ask for ornaments that hang nearer or further.
+        if blur > 0 {
+            for i in draws.indices {
+                let kind = StorySprite.Kind(rawValue: draws[i].sprite.look.y)
+                if kind == .crystal || kind == .flake { draws[i].sprite.clip.x = Float(blur) }
+                if kind == .glint { draws[i].sprite.look.w = Float(blur) }
+            }
+        }
         let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, 1.0 / 30, 0, globe) }))
         commands.commit()
         commands.waitUntilCompleted()
@@ -126,6 +134,8 @@ final class StoryTrimTests: XCTestCase {
             renderer.set("small-\(first.photo)", kept)
             shot = try draw(renderer, book, globe, at: 10, keep: "\(style)-page")
             _ = try draw(renderer, book, globe, at: 10, t: 44.5, keep: "\(style)-page-later")
+            _ = try draw(renderer, book, globe, at: 10, blur: 0.5, keep: "\(style)-blur-half")
+            _ = try draw(renderer, book, globe, at: 10, blur: 1, keep: "\(style)-blur")
             _ = try draw(renderer, book, globe, at: 9.5, keep: "\(style)-turning")
             _ = try draw(renderer, book, globe, at: 0, keep: "\(style)-cover")
             _ = try draw(renderer, book, globe, at: 10, height: 16.0 / 9, keep: "\(style)-page-film")
@@ -159,6 +169,50 @@ final class StoryTrimTests: XCTestCase {
         }
         let width = shots[9]!.width
         XCTAssertGreaterThan(brightest(9), brightest(3.6) + width * width / 6000, "the letter can be read")
+    }
+
+    /// Nothing shimmers. A sixtieth of a second on, an ornament looks as it did, hanging still
+    /// or sliding with the page: what it looks like must never depend on where it is.
+    func testOrnamentsDontFlicker() async throws {
+        for style in [GlobeStyle.palace, .classic] {
+            let (renderer, book, globe) = try await ready(style), stage = StoryStage(book: book, height: Self.phone)
+            let width = saving ? 1320 : 330, slide = max(1, (0.011 * StoryStage.spacing * Double(width)).rounded())
+            for (name, position, step) in [("still", 10.0, 0.0), ("sliding", 9.5, slide / (StoryStage.spacing * Double(width)))] {
+                var worst = 0.0
+                for frame in 0..<5 {
+                    let t = 43 + Double(frame) / 60, at = position + Double(frame) * step
+                    let a = try draw(renderer, book, globe, at: at, t: t, keep: "\(style)-\(name)-\(frame)"), b = try draw(renderer, book, globe, at: at + step, t: t + 1.0 / 60)
+                    for o in stage.ornaments(of: book.pages[9], t: t) {
+                        let x = o.x + (10 - at) * StoryStage.spacing
+                        guard abs(x) + o.r < 0.5 else { continue }
+                        // The photo and the drift under it: round them the glass is clear, and the room behind stays put.
+                        worst = max(worst, change(a, b, x: x, y: o.y + 0.15 * o.r, w: o.r * 0.55, h: o.r * 0.7, within: Int(slide) + 2))
+                    }
+                }
+                print("ornament change", style, name, worst)
+                XCTAssertLessThan(worst, name == "still" ? 1.5 : 5, "\(style), \(name): an ornament from one frame to the next")
+            }
+        }
+    }
+
+    /// How much a box (centre and half size, in screen widths) differs between two frames: the
+    /// mean difference of a colour, 0…255, at the best fit when the second has moved sideways.
+    private func change(_ a: (pixels: [UInt8], width: Int, height: Int), _ b: (pixels: [UInt8], width: Int, height: Int), x: Double, y: Double, w: Double, h: Double, within: Int) -> Double {
+        let width = Double(a.width), mid = Double(a.height) / 2
+        let x0 = Int((0.5 + x - w) * width), x1 = Int((0.5 + x + w) * width), y0 = max(0, Int(mid + (y - h) * width)), y1 = min(a.height, Int(mid + (y + h) * width))
+        var best = Double.infinity
+        for shift in -within...within {
+            var sum = 0, n = 0
+            for j in y0..<y1 {
+                for i in x0..<x1 where i >= 0 && i < a.width && i + shift >= 0 && i + shift < a.width {
+                    let p = (j * a.width + i) * 4, q = (j * a.width + i + shift) * 4
+                    for c in 0..<3 { sum += abs(Int(a.pixels[p + c]) - Int(b.pixels[q + c])) }
+                    n += 3
+                }
+            }
+            if n > 0 { best = min(best, Double(sum) / Double(n)) }
+        }
+        return best
     }
 
     /// Snowflakes hang clear of the photos you can tap, above the globe, and so do the tree's.

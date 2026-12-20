@@ -38,7 +38,7 @@ enum StoryTrim {
         }
         return ["garland": try photo("garland", alpha: "garlandAlpha"), "garland-lights": try photo("garlandLights"),
                 "scene": try photo("scene"), "scene-lights": try photo("sceneLights"), "scene-star": try photo("sceneStar"),
-                "crystal": try table("crystal", .rgba8Unorm, bytes: 4), "crystal-photo": try table("crystalPhoto", .rgba16Unorm, bytes: 8),
+                "crystal": try table("crystal", .rgba8Unorm, bytes: 4), "ornament": try photo("ornament", alpha: "ornamentAlpha"),
                 "rooms": try table("rooms", .rgba8Unorm, bytes: 4)]
     }
 }
@@ -53,6 +53,15 @@ extension GlobeStyle {
         case .palace: (SIMD3(0.74, 0.84, 1.00), 0.30, 1)
         case .delft: (SIMD3(1.10, 1.10, 1.07), 0.30, 0.6)
         case .classic: Self.night
+        }
+    }
+    /// How bright the room is that clear glass mirrors all over, against the picture's own.
+    var veil: Double {
+        switch self {
+        case .delft: 0.9
+        case .ormolu: 0.30
+        case .hearth, .palace: 0.26
+        case .classic: 0.16
         }
     }
     /// Out of doors at dusk, which is also where the tree stands.
