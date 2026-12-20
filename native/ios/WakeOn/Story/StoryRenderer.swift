@@ -384,6 +384,16 @@ final class StoryRenderer {
     /// One of the book's photos in a design, by itself on clear, to choose it by. Nil until both are ready.
     func sample(_ photo: String, in design: OrnamentDesign, of book: StoryBook, side: Int) async -> CGImage? {
         guard has("ornament"), has("small-\(photo)") else { return nil }
+        return await still(StoryStage(book: book, height: 1).sample(photo, in: design, t: 2), side: side)
+    }
+
+    /// What can stand at the top of the tree, by itself on clear.
+    func sample(_ design: TreeTop, of book: StoryBook, side: Int) async -> CGImage? {
+        guard has(design.picture ?? "crystal") else { return nil }
+        return await still(StoryStage(book: book, height: 1).sample(design), side: side)
+    }
+
+    private func still(_ draws: [StoryDraw], side: Int) async -> CGImage? {
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.format, width: side, height: side, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         guard let target = device.makeTexture(descriptor: d), let canvas = StoryArt.canvas(side, side), let data = canvas.data else { return nil }
@@ -392,7 +402,7 @@ final class StoryRenderer {
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
         pass.colorAttachments[0].storeAction = .store
-        guard let commands = encode(StoryStage(book: book, height: 1).sample(photo, in: design, t: 2), to: pass, height: 1) else { return nil }
+        guard let commands = encode(draws, to: pass, height: 1) else { return nil }
         await withCheckedContinuation { done in
             commands.addCompletedHandler { _ in done.resume() }
             commands.commit()

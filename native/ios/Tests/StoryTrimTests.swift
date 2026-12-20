@@ -230,6 +230,33 @@ final class StoryTrimTests: XCTestCase {
         XCTAssertGreaterThan(brightest(9), brightest(3.6) + width * width / 6000, "the letter can be read")
     }
 
+    /// The top of the tree can be chosen: each looks different there, is kept, and can be held to change it.
+    func testTheTopOfTheTreeCanBeChosen() async throws {
+        let (renderer, plain, globe) = try await ready(.ormolu)
+        let last = Double(plain.count - 1), at = (x: StoryStage.scene.star.x, y: StoryStage.scene.star.y + (StoryStage.scene.tall - Self.phone) / 2 * 0.4)
+        var seen: [TreeTop: SIMD3<Double>] = [:]
+        for top in TreeTop.allCases {
+            var book = plain
+            book.top = top
+            let shot = try draw(renderer, book, globe, at: last, sinceEnd: 9, keep: "top-\(top)")
+            seen[top] = mean(shot, x: (at.x - 0.05)...(at.x + 0.05), y: (at.y - 0.05)...(at.y + 0.05))
+            let sample = await renderer.sample(top, of: book, side: 120)
+            XCTAssertNotNil(sample, "\(top) has a picture to choose it by")
+        }
+        for (i, a) in TreeTop.allCases.enumerated() { for b in TreeTop.allCases.dropFirst(i + 1) {
+            let d = seen[a]! - seen[b]!
+            XCTAssertGreaterThan(abs(d.x) + abs(d.y) + abs(d.z), 6, "\(a) and \(b) look different")
+        } }
+        let stage = StoryStage(book: plain, height: Self.phone)
+        XCTAssertTrue(stage.onTop(at, position: last))
+        XCTAssertFalse(stage.onTop(at, position: last - 1), "only on the tree's page")
+        XCTAssertFalse(stage.onTop((at.x, at.y + 0.4), position: last))
+        var words = StoryWords()
+        words.top = .bow
+        XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: JSONEncoder().encode(words)).top, .bow)
+        XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: Data("{}".utf8)).top, .crystal, "a book from before has its star")
+    }
+
     /// Nothing shimmers. A sixtieth of a second on, an ornament looks as it did, hanging still
     /// or sliding with the page: what it looks like must never depend on where it is.
     func testOrnamentsDontFlicker() async throws {

@@ -64,7 +64,7 @@ struct StoryStage {
     /// Where the snow starts.
     static let ground = 0.50
     /// The garland's picture, height over width.
-    static let garlandShape = 0.30
+    static let garlandShape = StoryTrim.garland?.shape ?? 0.30
     private var half: Double { height / 2 }
 
     /// An ornament between its place and the globe. `page`: as in `position`. `away`: 0 on its
@@ -340,12 +340,14 @@ struct StoryStage {
     private func hangUp(_ month: Int) -> Hanging {
         // About where on the screen, and how far. Every other page is the other way round.
         let spots = [(0.365, 0.610, 0.97), (-0.135, 0.440, 1.035), (-0.365, 0.640, 0.81), (0.120, 0.365, 1.27)]
+        // Between the two sides of a dressed garland there's less room across.
+        let dressed = StoryTrim.garland != nil, across = dressed ? 0.8 : 1, play = dressed ? 2.0 : 1
         let side = Self.side(month)
         var best: [Hung] = [], most = -Double.infinity
-        for turn in 0..<240 {
+        for turn in 0..<(dressed ? 900 : 240) {
             let hung = spots.enumerated().map { i, spot in
                 let n = Double(month * 4 + i) + Double(turn) * 61.7
-                return Hung(side * spot.0 + 0.12 * (Self.hash(n) - 0.5), spot.1 + 0.24 * (Self.hash(n + 0.5) - 0.5) - half, real: Self.ornamentSize,
+                return Hung(side * spot.0 * (i == 2 ? 1 : across) + 0.12 * play * (Self.hash(n) - 0.5), spot.1 + 0.24 * (Self.hash(n + 0.5) - 0.5) - half, real: Self.ornamentSize,
                             distance: spot.2 * (1 + 0.03 * (Self.hash(n + 0.25) - 0.5)), half: half)
             }
             let free = hung.indices.map { i in clearance(hung[i], among: hung[..<i]) }.min() ?? 0
@@ -376,6 +378,7 @@ struct StoryStage {
         var free = min(0.5 - abs(one.x) - spread, hypot(one.x - globe.x, one.y - globe.y) - globe.r - spread) + Self.least * 0.6
         let greens = one.near ? -half + 0.20 : one.hook + 0.05
         free = min(free, one.y - neck * one.r - greens + Self.least)
+        if StoryTrim.garland != nil, !one.near { free = min(free, one.y - neck * one.r + half - Self.reach(one.x, one.r * 0.8) + Self.least * 0.6) }
         for other in others {
             free = min(free, hypot(one.x - other.x, one.y - other.y) - one.r - other.r)
             // The lower one's thread goes up past the other.
@@ -471,11 +474,40 @@ struct StoryStage {
         }
         // The star: cut crystal, lit from inside when its turn comes, a soft warm light round it.
         let starOn = Self.ease((since - 3.2) / 1)
-        out.append(sprite(.shine, x, down, w, h, alpha: shown("scene-star") * starOn, color: Self.rgb(0xFFC27A), texture: "scene-star", param: -2,
-                          extra: SIMD4(0.95, 0, 0, soft)))
-        flake(x + scene.star.x, down + scene.star.y, 0.066, turn: 0.3 * sin(t * 0.35), design: 4, style: night, glow: 0.8 * starOn, into: &out)
-        out.append(sprite(.glint, x + scene.star.x - 0.012, down + scene.star.y - 0.014, 0.10, 0.10, alpha: starOn * 0.42, color: Self.rgb(0xFFF0D0)))
+        // That light was drawn with the crystal star in it; the others get a round one.
+        if book.top != .crystal { out.append(sprite(.glow, x + scene.star.x, down + scene.star.y, 0.17, 0.17, alpha: (book.top == .bow ? 0.10 : 0.32) * starOn, color: Self.rgb(0xFFC27A))) }
+        else { out.append(sprite(.shine, x, down, w, h, alpha: shown("scene-star") * starOn, color: Self.rgb(0xFFC27A), texture: "scene-star", param: -2,
+                          extra: SIMD4(0.95, 0, 0, soft))) }
+        top(book.top, x + scene.star.x, down + scene.star.y, 0.066, t: t, on: starOn, shown: shown, into: &out)
         text("letter", x, shown: shown, into: &out, alpha: Self.ease((since - 4) / 2), pale: true)
+    }
+
+    /// What stands at the top of the tree, `r` from its middle to a point. `on`: 0…1, how much it's lit.
+    private func top(_ design: TreeTop, _ x: Double, _ y: Double, _ r: Double, t: Double, on: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
+        if let picture = design.picture {
+            // The picture is 0.30 m across, the star in it 0.23 (toppers.js).
+            let half = r * 1.30 * (design == .bow ? 1.15 : 1), light = Float(design == .starlight ? 0.55 + 0.75 * on : 0.80 + 0.35 * on)
+            out.append(sprite(.lit, x, y + (design == .bow ? r * 0.25 : 0), half, half, alpha: shown(picture), color: SIMD3(light, light, light), texture: picture))
+            if design == .starlight { out.append(sprite(.glow, x, y, r * 2.2, r * 2.2, alpha: 0.30 * on, color: Self.rgb(0xFFB45A))) }
+            if design == .bow { return }
+        } else {
+            flake(x, y, r, turn: 0.3 * sin(t * 0.35), design: design == .crystal ? 4 : 0, style: .classic, glow: 0.8 * on, into: &out)
+        }
+        out.append(sprite(.glint, x - 0.18 * r, y - 0.21 * r, r * 1.5, r * 1.5, alpha: on * 0.42, color: Self.rgb(0xFFF0D0)))
+    }
+
+    /// One of them by itself, lit, filling a square, to choose it by.
+    func sample(_ design: TreeTop) -> [StoryDraw] {
+        var out: [StoryDraw] = []
+        top(design, 0, 0, 0.36, t: 2, on: 0.6, shown: { _ in 1 }, into: &out)
+        return out
+    }
+
+    /// Whether a point is on what stands at the top of the tree, with the tree in view.
+    func onTop(_ point: (x: Double, y: Double), position: Double) -> Bool {
+        guard abs(position - Double(book.count - 1)) < 0.02 else { return false }
+        let scene = Self.scene
+        return hypot(point.x - scene.star.x, point.y - (scene.tall / 2 - half) * 0.4 - scene.star.y) < 0.11
     }
 
     // MARK: Pieces
@@ -619,8 +651,16 @@ struct StoryStage {
                           texture: key, param: pale ? 1 : 0, extra: SIMD4(pale ? 0.8 : 0, 0, 0, 0)))
     }
 
+    /// How low a dressed garland reaches, `x` from a page's middle and `r` to either side.
+    static func reach(_ x: Double, _ r: Double) -> Double {
+        guard let under = StoryTrim.garland?.under else { return 0 }
+        let a = Int((max(0, abs(x) - r) * 100).rounded()), b = Int(((abs(x) + r) * 100).rounded())
+        return under[min(a, under.count - 1)...min(b, under.count - 1)].max() ?? 0
+    }
+
     /// Two swags a page, hung from nails.
     static func garlandY(_ x: Double, half: Double) -> Double {
+        if StoryTrim.garland != nil { return -half + max(0.02, reach(x, 0) - 0.07) }
         let u = x / spacing + 0.5
         return -half + 0.085 + 0.085 * pow(abs(sin(2 * .pi * u)), 0.8)
     }
@@ -629,11 +669,13 @@ struct StoryStage {
     /// focus by as much): smaller, nearer the eye's level, its swags between the garland's.
     static let far = 1.30
     /// Its line where it's `x` along (from a page's middle, as measured at the garland).
-    static func strandY(_ x: Double, half: Double) -> Double { StoryLens.height(garlandY(x + spacing / 4, half: half), at: far) }
+    static func strandY(_ x: Double, half: Double) -> Double { StoryLens.height(StoryTrim.garland == nil ? garlandY(x + spacing / 4, half: half) : -half + 0.04, at: far) }
 
     /// The far strand, all the way along: it passes slower than the garland, so its stretches
     /// aren't the pages'. `night`: as for the garland.
     private func strand(at position: Double, t: Double, night: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
+        // Behind a dressed one there'd be too much green.
+        guard StoryTrim.garland == nil else { return }
         let room = book.style.trim, dusk = GlobeStyle.night
         let light = (room.light + (dusk.light - room.light) * Float(night)) * 0.62, lamps = room.lamps + (dusk.lamps - room.lamps) * night
         let depth = Self.spacing * Self.garlandShape / 2, wide = Self.spacing / 2 / Self.far

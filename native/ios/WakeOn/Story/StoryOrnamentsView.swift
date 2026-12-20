@@ -14,6 +14,7 @@ struct StoryOrnamentsView: View {
     let renderer: StoryRenderer?
     @State private var scope = Scope.book
     @State private var samples: [OrnamentDesign: CGImage] = [:]
+    @State private var tops: [TreeTop: CGImage] = [:]
     @Environment(\.dismiss) private var dismiss
 
     private var pageName: String { page == 0 ? "Cover" : page == book.count - 1 ? "Tree" : book.pages[page - 1].name }
@@ -24,6 +25,17 @@ struct StoryOrnamentsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    if page == book.count - 1 {
+                        heading("Tree Top")
+                        grid {
+                            ForEach(TreeTop.allCases) { top in
+                                tile(top.name, id: "top-\(top.rawValue)", on: words.top == top) { words.top = top } picture: {
+                                    if let image = tops[top] { Image(decorative: image, scale: 1).resizable().scaledToFit().transition(.opacity) }
+                                }
+                            }
+                        }
+                        heading("Ornaments")
+                    }
                     Picker("Change", selection: $scope) {
                         if photo != nil { Text("This One").tag(Scope.photo) }
                         Text(pageName).tag(Scope.page)
@@ -31,7 +43,7 @@ struct StoryOrnamentsView: View {
                     }
                     .pickerStyle(.segmented)
                     .accessibilityIdentifier("ornament-scope")
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                    grid {
                         ForEach(OrnamentDesign.allCases) { design in
                             tile(design.name, id: design.rawValue, on: words.hung(scope, design, photo: photo, page: page, of: book)) { choose(design) } picture: {
                                 if let image = samples[design] { Image(decorative: image, scale: 1).resizable().scaledToFit().transition(.opacity) }
@@ -57,6 +69,14 @@ struct StoryOrnamentsView: View {
         }
         .task(id: model + book.style.rawValue) { await draw() }
         .sensoryFeedback(.selection, trigger: words)
+    }
+
+    private func heading(_ text: String) -> some View {
+        Text(text).font(.headline).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+    }
+
+    private func grid(@ViewBuilder _ tiles: () -> some View) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12, content: tiles)
     }
 
     private func tile(_ name: String, id: String, on: Bool, choose: @escaping () -> Void, @ViewBuilder picture: () -> some View) -> some View {
@@ -87,6 +107,12 @@ struct StoryOrnamentsView: View {
 
     /// The photo may still be on its way from the library.
     private func draw() async {
+        for top in TreeTop.allCases {
+            for _ in 0..<20 where tops[top] == nil && !Task.isCancelled {
+                tops[top] = await renderer?.sample(top, of: book, side: 360)
+                if tops[top] == nil { try? await Task.sleep(for: .milliseconds(250)) }
+            }
+        }
         for _ in 0..<40 where !Task.isCancelled {
             var made: [OrnamentDesign: CGImage] = [:]
             for design in OrnamentDesign.allCases { made[design] = await renderer?.sample(model, in: design, of: book, side: 360) }

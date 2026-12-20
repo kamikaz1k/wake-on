@@ -341,12 +341,50 @@ export function conifer(R, shoots, look, H = 2.0, name = 'T') {
   return { timber, tips, stations, count: n, objects: made };
 }
 
+/* A tree as one draws it from memory: no gaps. A cone `H` tall clothed all over in shoots, in deep
+   skirts that overlap like a fir's tiers, each skirt's edge a fringe of tips, and more green behind
+   it so no trunk shows. `look`: wide: its half-width at the foot, of the height. tiers: how many
+   skirts. step: how far each stands out over the next. thick: shoots a square metre. droop: how the
+   shoots hang, radians below level at the foot. pads as for `conifer`. Returns what `conifer` does. */
+export function lush(R, shoots, look, H = 2.0, name = 'T') {
+  const timber = new Shape(), tips = [], stations = [], made = [], foot = look.foot ?? 0.13;
+  let n = 0;
+  const put = (mesh, P, d, up, k) => { const ob = place(mesh, name + n++, P, d, up, k); made.push(ob); return ob; };
+  for (let i = 0; i < 12; i++) timber.tube([0, 0, -0.1 + (H + 0.06) * i / 12], [0, 0, -0.1 + (H + 0.06) * (i + 1) / 12], 0.045 * (1 - i / 12) + 0.005, 0.045 * (1 - (i + 1) / 12) + 0.005, 0, 10);
+  // Skirts get closer together towards the top, and stand at no exact height round the tree.
+  const at = u => Math.pow(u, 0.88) * look.tiers;
+  const wave = Array.from({ length: 5 }, () => [R() * 6.28, 0.5 + R()]);
+  // Round a skirt it's boughs, not a hem: each stands out by itself, fewer towards the top, those of one skirt between those of the next.
+  const reach = (u, a) => { const t = at(u) + 0.14 * Math.sin(2 * a + wave[0][0]) + 0.10 * Math.sin(5 * a + wave[1][0]), tier = Math.floor(t), f = t - tier;
+    const boughs = Math.max(5, Math.round((look.boughs ?? 17) * (1 - 0.75 * u))), b = Math.pow(0.5 + 0.5 * Math.cos(boughs * a + tier * 2.4 + 0.9 * Math.sin(2 * a + tier)), 0.8), own = Math.sin(Math.floor((boughs * a + tier * 2.4) / 6.283 + 0.5) * 12.9 + tier * 7.7);
+    return { r: look.wide * H * Math.pow(1 - u, look.taper ?? 0.95) * (1 + look.step * (0.45 - f) + (0.17 * b - 0.10 + 0.07 * own) * (1 - 0.5 * f)) + 0.015 + 0.06 * u * u * u, f, b }; };
+  for (const [share, inset, size] of [[0.30, 0.66, 1.15], [0.30, 0.84, 1.05], [0.40, 1.0, 0.92]]) {
+    const area = Math.PI * look.wide * H * H, count = Math.round(area * look.thick * share);
+    for (let i = 0; i < count; i++) {
+      const u = 1 - Math.sqrt(1 - 0.985 * (i + R()) / count), a = i * 2.39996 + 0.5 * R(), z = foot + (H - foot - 0.04) * u, { r, f, b } = reach(u, a);
+      const out = [Math.cos(a), Math.sin(a), 0], k = size * (0.80 + 0.40 * R()) * (1 - 0.42 * u), long = 0.15 * k;
+      // A skirt's lower edge hangs and reaches out; above it they lie closer along the slope. Near the top they rise.
+      const pitch = -look.droop * (1 - u) * (1.0 - 0.9 * f) - 0.25 * (1 - b) * (1 - u) + 1.05 * Math.pow(u, 3) + 0.45 * (R() - 0.5), yaw = 1.5 * (R() - 0.5);
+      const flat = norm([out[0] * Math.cos(yaw) - out[1] * Math.sin(yaw), out[1] * Math.cos(yaw) + out[0] * Math.sin(yaw), 0]), d = norm([flat[0] * Math.cos(pitch), flat[1] * Math.cos(pitch), Math.sin(pitch)]);
+      const P = add([0, 0, z], mul(out, Math.max(0, r * inset - long * 0.75))), up = norm(add([0, 0, 1], mul(cross(d, [0, 0, 1]), 0.9 * (R() - 0.5))));
+      put(shoots[Math.floor(R() * shoots.length)], P, d, up, k);
+      if (inset < 1) continue;
+      const end = add(P, mul(d, long));
+      stations.push({ P: end, out, f });
+      if (f < 0.35 && R() < 0.25) tips.push({ P: add(end, mul(d, 0.02)), out, L: r });
+      if (look.pads) for (let j = 0; j < 4; j++) if (R() < look.pads.share * (1 - 0.4 * f)) put(look.pads.meshes[Math.floor(R() * look.pads.meshes.length)], add(P, add(mul(d, long * (0.15 + 0.2 * j)), [0.02 * (R() - 0.5), 0.02 * (R() - 0.5), 0.003])), d, [0, 0, 1], 0.55 + 0.55 * R());
+    }
+  }
+  for (let i = 0; i < 26; i++) { const a = i * 2.4, rise = 0.5 + 0.9 * i / 26, d = norm([Math.cos(a) * Math.cos(rise), Math.sin(a) * Math.cos(rise), Math.sin(rise)]); put(shoots[i % shoots.length], [0, 0, H - 0.20 + 0.11 * i / 26], d, norm(cross(cross(d, [0, 0, 1]), d)), 0.60); }
+  return { timber, tips, stations, count: n, objects: made };
+}
+
 /* Lumps of snow to lie along a shoot: flattened, uneven. Meshes, hidden. */
-export async function pads(R, material_, count = 4) {
+export async function pads(R, material_, count = 4, round = false) {
   const meshes = [];
   for (let k = 0; k < count; k++) {
-    const s = new Shape(), nu = 10, nv = 6, len = 0.085 * (0.8 + 0.4 * R()), wide = 0.020 + 0.012 * R(), tall = 0.007 + 0.006 * R(), ph = R() * 6;
-    const at = (i, j) => { const u = i / nu, a = j / nv * 2 * Math.PI, bulge = Math.sin(Math.PI * u) ** 0.6 * (0.8 + 0.25 * Math.sin(u * 9 + ph)); return [len * u, wide * bulge * Math.cos(a) * (1 + 0.2 * Math.sin(3 * a + ph)), Math.max(-0.002, tall * bulge * Math.sin(a) * (a < Math.PI ? 1.6 : 0.3))]; };
+    const s = new Shape(), nu = round ? 16 : 10, nv = round ? 12 : 6, len = (round ? 0.055 : 0.085) * (0.8 + 0.4 * R()), wide = round ? 0.013 + 0.007 * R() : 0.020 + 0.012 * R(), tall = round ? 0.010 + 0.005 * R() : 0.007 + 0.006 * R(), ph = R() * 6;
+    const at = (i, j) => { const u = round ? 0.5 - 0.5 * Math.cos(Math.PI * i / nu) : i / nu, a = j / nv * 2 * Math.PI, bulge = Math.sin(Math.PI * u) ** 0.6 * (0.8 + 0.25 * Math.sin(u * 9 + ph)); return [len * u, wide * bulge * Math.cos(a) * (1 + (round ? 0.08 : 0.2) * Math.sin(3 * a + ph)), Math.max(-0.002, tall * bulge * Math.sin(a) * (a < Math.PI ? 1.6 : 0.3))]; };
     for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) s.quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), 0);
     const ob = await s.upload('Pad' + k, [material_]); ob.hide_render = true; ob.data.shade_smooth(); meshes.push(ob.data);
   }

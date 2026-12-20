@@ -26,6 +26,23 @@ enum OrnamentDesign: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// What stands at the top of the tree.
+enum TreeTop: String, Codable, CaseIterable, Identifiable {
+    case crystal, gold, starlight, snowflake, bow
+    var id: Self { self }
+    var name: String {
+        switch self {
+        case .crystal: "Crystal Star"
+        case .gold: "Gold Star"
+        case .starlight: "Starlight"
+        case .snowflake: "Snowflake"
+        case .bow: "Velvet Bow"
+        }
+    }
+    /// Its picture in trim.globe; crystal is drawn as it's looked at.
+    var picture: String? { self == .crystal || self == .snowflake ? nil : "top-\(rawValue)" }
+}
+
 /// The finished book: a cover, a page for every month with photos, and a lit tree with a letter.
 struct StoryBook: Equatable {
     var title: String
@@ -36,6 +53,7 @@ struct StoryBook: Equatable {
     /// The cover's photos: the one in its globe, then up to four that hang from the garland.
     var cover: [String]
     var style: GlobeStyle
+    var top: TreeTop
     /// Live Photos move.
     var moves: Bool
     /// What each photo hangs in, and what it would if the user hadn't chosen.
@@ -48,6 +66,7 @@ struct StoryBook: Equatable {
         dedication = words.dedication
         letter = words.letter
         style = words.style
+        top = words.top
         moves = words.moves
         year = Calendar.current.component(.year, from: months.last?.start ?? Date())
         var mixed: [String: OrnamentDesign] = [:]
@@ -110,6 +129,7 @@ struct StoryWords: Codable, Equatable {
     /// What some photos hang in, by photo, and what the rest do; nil is a mix.
     var ornaments: [String: OrnamentDesign] = [:]
     var allOrnaments: OrnamentDesign?
+    var top = TreeTop.crystal
 
     static let lines = [
         "The year began quietly, with you beside me.",
@@ -187,6 +207,7 @@ struct StoryWords: Codable, Equatable {
         moves = try c.decodeIfPresent(Bool.self, forKey: .moves) ?? moves
         ornaments = (try? c.decodeIfPresent([String: OrnamentDesign].self, forKey: .ornaments)) ?? ornaments
         allOrnaments = try? c.decodeIfPresent(OrnamentDesign.self, forKey: .allOrnaments)
+        top = (try? c.decodeIfPresent(TreeTop.self, forKey: .top)) ?? top
         style = (try? c.decodeIfPresent(GlobeStyle.self, forKey: .style)) ?? style
     }
 

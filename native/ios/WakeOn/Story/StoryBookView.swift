@@ -126,6 +126,7 @@ struct StoryBookView: View {
     }
 
     private func hold(_ point: CGPoint, in size: CGSize) {
+        if player.onTop(point, in: size) { (held, heldAt, choosing) = (nil, Date(), true); return }
         guard !player.flying, let (page, ornament) = player.ornament(at: point, in: size) else { return }
         let book = book, photos = page == 0 ? book.cover : book.pages[page - 1].photos
         guard photos.indices.contains(ornament + 1) else { return }
@@ -338,6 +339,13 @@ final class StoryPlayer {
         let hit = StoryStage(book: book, height: size.height / size.width).ornament(at: (at.x, at.y), position: position)
         VoiceSessionController.appLog(String(format: "story_tap page=%.2f x=%.2f y=%.2f ornament=%d", position, point.x / size.width, point.y / size.width, hit?.ornament ?? -1))
         return hit
+    }
+
+    /// Whether a point is on what stands at the top of the tree.
+    func onTop(_ point: CGPoint, in size: CGSize) -> Bool {
+        guard let book, size.width > 0, !hidden else { return false }
+        let at = zoom.point(at: spot(point, in: size))
+        return StoryStage(book: book, height: size.height / size.width).onTop((at.x, at.y), position: position)
     }
 
     /// Moves the storm the book opens in along.

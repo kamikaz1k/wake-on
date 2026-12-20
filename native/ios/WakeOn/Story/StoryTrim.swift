@@ -9,8 +9,12 @@ enum StoryTrim {
     /// The tree that's in the file (scripts/trim/looks.js chose it): where on its page the star
     /// and the ends of boughs to hang things from are, and the part there's a finer picture of.
     struct Tree: Decodable { var star: [Double], foot: [Double], hooks: [[Double]], detail: [Double]? }
-    private struct Told: Decodable { var tree: Tree? }
-    static let tree: Tree? = (try? GlobeFile("trim")).flatMap { try? JSONDecoder().decode(Told.self, from: $0.json).tree }
+    /// A dressed garland (arrange.js): its picture's height over its width, and how low it reaches
+    /// at every hundredth of a screen from the page's middle out. A plain swag has none.
+    struct Garland: Decodable { var shape: Double, under: [Double] }
+    private struct Told: Decodable { var tree: Tree?, garland: Garland? }
+    private static let told = (try? GlobeFile("trim")).flatMap { try? JSONDecoder().decode(Told.self, from: $0.json) }
+    static let tree = told?.tree, garland = told?.garland
     /// Whether the file has that finer picture.
     static let fine = ((try? GlobeFile("trim"))?.parts["sceneDetail"]) != nil
     /// The tree alone, much finer, for looking closer (`StoryZoom`). Large and slow: off the main thread, and only when wanted.
@@ -50,11 +54,14 @@ enum StoryTrim {
             guard let texture = GlobeInside.texture(device, try file.data(name), w, h, format, bytes: bytes) else { throw GlobeFile.Failure.damaged(name) }
             return texture
         }
-        return ["garland": try photo("garland", alpha: "garlandAlpha"), "garland-lights": try photo("garlandLights"), "garland-rim": try photo("garlandRim"),
+        // What can stand at the top of the tree; one that's missing leaves the crystal star there.
+        var all = ["garland": try photo("garland", alpha: "garlandAlpha"), "garland-lights": try photo("garlandLights"), "garland-rim": try photo("garlandRim"),
                 "garland-far": try photo("garlandFar", alpha: "garlandFarAlpha"), "garland-far-lights": try photo("garlandFarLights"),
                 "scene": try photo("scene"), "scene-lights": try photo("sceneLights"), "scene-star": try photo("sceneStar"),
                 "crystal": try table("crystal", .rgba8Unorm, bytes: 4), "ornament": try photo("ornament", alpha: "ornamentAlpha"),
                 "rooms": try table("rooms", .rgba8Unorm, bytes: 4)]
+        for name in TreeTop.allCases.compactMap(\.picture) where file.parts[name] != nil { all[name] = try photo(name, alpha: name + "-alpha") }
+        return all
     }
 }
 

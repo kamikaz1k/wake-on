@@ -29,7 +29,7 @@ const mine = { garland: n => n.startsWith('garland'), tree: n => n.startsWith('s
 /* trim.globe with the chosen garland and tree in it, whatever it had. */
 function apply(file = trim) {
   const now = chosen(), t = read(file); let parts = t.parts.filter(([n]) => !mine.garland(n) && !mine.tree(n));
-  for (const kind of ['garland', 'tree']) { const l = read(path.join(LOOKS, `${kind}-${now[kind]}.globe`)); parts = parts.concat(l.parts); if (kind === 'tree') t.json.tree = l.json.tree; }
+  for (const kind of ['garland', 'tree']) { const l = read(path.join(LOOKS, `${kind}-${now[kind]}.globe`)); parts = parts.concat(l.parts); t.json[kind] = l.json[kind]; }
   t.json.looks = now;
   write(file, t.json, parts);
   console.log(file, (fs.statSync(file).size / 1e6).toFixed(2), 'MB', JSON.stringify(now));
@@ -60,8 +60,10 @@ module.exports = renders => {
     return v.map((x, i) => x + amount * a[i]);
   }
   /* Three renders, each of every third bulb alone, as the red, green and blue of one picture. */
-  function lights(files, w, gain, glow, wrap) {
-    let h = 0; const planes = files.map(f => { const p = pixels(f, w, 3); h = p.h; const v = new Float32Array(w * h); for (let i = 0; i < w * h; i++) v[i] = gain * (0.35 * p.data[i * 3] + 0.5 * p.data[i * 3 + 1] + 0.15 * p.data[i * 3 + 2]) / 255; return bloom(v, w, h, glow, 0.75, wrap); });
+  function lights(files, w, gain, glow, wrap, cast = 1) {
+    // `cast`: with many bulbs, how much of what they light is kept; the bulbs themselves stay as bright.
+    const tone = v => cast * v + (1 - cast) * v ** 5;
+    let h = 0; const planes = files.map(f => { const p = pixels(f, w, 3); h = p.h; const v = new Float32Array(w * h); for (let i = 0; i < w * h; i++) v[i] = gain * tone((0.35 * p.data[i * 3] + 0.5 * p.data[i * 3 + 1] + 0.15 * p.data[i * 3 + 2]) / 255); return bloom(v, w, h, glow, 0.75, wrap); });
     const rgb = Buffer.alloc(w * h * 3);
     for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(255 * Math.min(1, planes[c % planes.length][i]));
     return { w, h, data: jpeg(rgb, w, h, 4) };
@@ -93,7 +95,11 @@ module.exports = renders => {
         const rim = pixels(r('garland-rim.png'), 2048), edge = Buffer.alloc(g.w * g.h * 3);
         for (let i = 0; i < g.w * g.h; i++) for (let c = 0; c < 3; c++) edge[i * 3 + c] = Math.round(rim.data[i * 4 + c] * rim.data[i * 4 + 3] / 255);
         put('garlandRim', jpeg(edge, g.w, g.h, 4), g.w, g.h);
-        const l = lights(['a', 'b', 'c'].map(k => r(`garland-light-${k}.png`)), 1024, 1.25, 6, true); put('garlandLights', l.data, l.w, l.h);
+        const l = lights(['a', 'b', 'c'].map(k => r(`garland-light-${k}.png`)), 1024, 1.25, 6, true, g.h / g.w > 0.5 ? 0.36 : 1); put('garlandLights', l.data, l.w, l.h);
+        // Deeper than a plain swag: a dressed one (arrange.js). How low it reaches, from the middle of the
+        // page out, both halves together, in screen widths: what hangs keeps clear of it.
+        if (g.h / g.w > 0.5) { const under = []; for (let k = 0; k <= 50; k++) { let low = 0; for (const side of [-1, 1]) { const x = Math.min(g.w - 1, Math.max(0, Math.round((0.5 + side * k / 100 / 1.15) * g.w))); for (let y = g.h - 1; y > low; y--) if (alpha[y * g.w + x] > 100) { low = y; break; } } under.push(+(low / g.w * 1.15).toFixed(3)); }
+          json.garland = { shape: g.h / g.w, under }; }
         // Half the size will do. As far out of focus as StoryStage hangs it (`far`): the disc's radius
         // in screen widths, on a picture that is 1.15 of them wide at the garland and 1 / far of that there.
         const FAR = 1.30, APERTURE = 0.045, W = 1024, radius = APERTURE * (FAR - 1) / FAR * W * FAR / 1.15;
@@ -109,12 +115,12 @@ module.exports = renders => {
         console.log('StoryStage: the far strand', FAR, 'its discs', radius.toFixed(1), 'px'); }
 
     } else {
+      json.tree = JSON.parse(fs.readFileSync(path.join(LOOKS, `tree-${name}.json`), 'utf8'));
       const t = pixels(r('tree-base.png'), 1440, 3); put('scene', jpeg(t.data, t.w, t.h, 3), t.w, t.h);
       // As fine as the picture: zoomed in, its lamps must still be where the tree's bulbs are.
-      const l = lights(['a', 'b', 'c'].map(k => r(`tree-light-${k}.png`)), 1440, 1.3, 10); put('sceneLights', l.data, l.w, l.h);
+      const l = lights(['a', 'b', 'c'].map(k => r(`tree-light-${k}.png`)), 1440, 1.3, 10, false, json.tree.bulbs > 150 ? 0.38 : 1); put('sceneLights', l.data, l.w, l.h);
       const s = lights([r('tree-star.png')], 720, 0.55, 9); put('sceneStar', s.data, s.w, s.h);
       if (fs.existsSync(r('tree-detail.png'))) { const d = pixels(r('tree-detail.png'), 3840, 3); put('sceneDetail', jpeg(d.data, d.w, d.h, 4), d.w, d.h); }
-      json.tree = JSON.parse(fs.readFileSync(path.join(LOOKS, `tree-${name}.json`), 'utf8'));
     }
     const file = path.join(LOOKS, `${kind}-${name}.globe`);
     write(file, json, parts);
@@ -126,7 +132,16 @@ module.exports = renders => {
 
 if (require.main === module) {
   const [verb, kind, name, folder] = process.argv.slice(2);
-  if (verb === 'pack') module.exports(folder).pack(kind, name);
+  if (verb === 'tops') {
+    // What can stand at the top of the tree (toppers.js): `node looks.js tops <folder>`.
+    const { pixels, jpeg } = module.exports(kind), t = read(trim), parts = t.parts.filter(([n]) => !n.startsWith('top-'));
+    for (const n of ['gold', 'starlight', 'bow']) {
+      const p = pixels(path.join(kind, `topper-${n}.png`), 512), rgb = Buffer.alloc(p.w * p.h * 3), a = Buffer.alloc(p.w * p.h);
+      for (let i = 0; i < p.w * p.h; i++) { a[i] = p.data[i * 4 + 3]; for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(p.data[i * 4 + c] * a[i] / 255); }
+      for (const [name, data] of [['top-' + n, jpeg(rgb, p.w, p.h, 2)], ['top-' + n + '-alpha', a]]) parts.push([name, { bytes: data.length, w: p.w, h: p.h, scale: 1 }, zlib.deflateRawSync(data, { level: 9 })]);
+    }
+    write(trim, t.json, parts); console.log(trim, (fs.statSync(trim).size / 1e6).toFixed(2), 'MB');
+  } else if (verb === 'pack') module.exports(folder).pack(kind, name);
   else if (verb === 'use') {
     if (!fs.existsSync(path.join(LOOKS, `${kind}-${name}.globe`))) { console.error('no such look:', kind, name); process.exit(1); }
     fs.writeFileSync(path.join(LOOKS, 'chosen.json'), JSON.stringify(Object.assign(chosen(), { [kind]: name })) + '\n');
