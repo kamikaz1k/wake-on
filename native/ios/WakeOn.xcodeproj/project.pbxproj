@@ -45,6 +45,7 @@
 				<string>8273A0CA7179C38C454B9561</string>
 				<string>07EF153AD0FC02107B27D914</string>
 				<string>F80EDBF5F44C52940D65486C</string>
+				<string>D11FFA448CDF5AC6AB646998</string>
 				<string>5AE3583AC7E72EC254EBD94C</string>
 				<string>57CF406901D66B0BCCDCF39B</string>
 			</array>
@@ -142,6 +143,17 @@
 			<string>916C3E202D234BBAFB9E0CC1</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
+		</dict>
+		<key>09DEEA85A2BED576E1BBC629</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>file</string>
+			<key>path</key>
+			<string>Resources/Globes/plates.globe</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>0A69D66873FDC791564B039A</key>
 		<dict>
@@ -4061,6 +4073,13 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>D11FFA448CDF5AC6AB646998</key>
+		<dict>
+			<key>fileRef</key>
+			<string>09DEEA85A2BED576E1BBC629</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>D1659F995F92D85D2ED65EAA</key>
 		<dict>
 			<key>fileRef</key>
@@ -4454,6 +4473,7 @@
 				<string>6DAEDA17AF750EA7A0FF950F</string>
 				<string>72B2479053110E6C3DB3AFF9</string>
 				<string>482C61F11FA5F1AE1E6070CA</string>
+				<string>09DEEA85A2BED576E1BBC629</string>
 				<string>E24C4CD23CF47BC945203AA7</string>
 				<string>F999A8AF2A7868583848049C</string>
 				<string>FE84B97285FF2B40E137CB81</string>

@@ -215,7 +215,7 @@ static float3 brilliant(texture2d<float> rooms, float2 s, float n, float roll, f
 }
 
 fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> cut [[texture(1)]],
-                              texture2d<float> ornament [[texture(2)]], texture2d<float> rooms [[texture(3)]]) {
+                              texture2d<float> ornament [[texture(2)]], texture2d<float> rooms [[texture(3)]], texture2d<float> rim [[texture(4)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_zero);
     float2 p = in.at; int kind = int(in.look.y + 0.5); float alpha = in.look.z, param = in.look.w;
     float4 c = float4(0); float r2 = dot(p, p), d = sqrt(r2), aa = max(fwidth(d), 1e-4);
@@ -280,7 +280,7 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
         float g = exp(-r2 * 7) * 0.42 + exp(-r2 * 60) * 0.75, edge = saturate(1 - r2);
         c = float4(in.color.rgb * g * edge + float3(1) * exp(-r2 * 190) * 0.8, 0); break;
     }
-    case 9: c = float4(in.color.rgb, 1) * smoothstep(1.0, 0.25, d) * 0.95; break;
+    case 9: c = float4(in.color.rgb, 1) * (1 - smoothstep(mix(0.25, 0.88, param), 1.0, d)) * 0.95; break;   // `param`: how much of it is the lens's disc
     case 10: { // a heart
         float2 q = float2(abs(p.x), -p.y * 1.05 + 0.10) * 1.15;
         float e = q.x * q.x + pow(q.y - 0.62 * sqrt(q.x), 2.0) - 0.62;
@@ -299,14 +299,15 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
     case 13: // a thread; `param`: how much of it its ends fade over, out of focus
         c = float4(in.color.rgb, 1) * smoothstep(1.0, 0.2, abs(p.x)) * 0.8 * (param > 0 ? smoothstep(1.0, 1 - param, abs(p.y)) : 1); break;
     case 15: c = float4(in.color.rgb, 1) * 0.6 * pow(saturate(1 - d), 1.4); break;
-    case 17: { // a baked picture in the room's light, with its shadow on the wall
-        // It may repeat sideways (the garland), and the sprite may reach below the picture by
-        // `extra.z` of its height, so the shadow has room to end softly.
+    case 17: { // a baked picture in the room's light; it may repeat sideways (the garland)
         constexpr sampler edge(filter::linear, mip_filter::linear, s_address::repeat, t_address::clamp_to_edge);
-        float2 uv = float2(p.x * 0.5 + 0.5, (p.y * 0.5 + 0.5) * (1 + in.extra.z));
-        c = tex.sample(edge, uv) * step(uv.y, 1.0);
+        float2 uv = p * 0.5 + 0.5;
+        c = tex.sample(edge, uv);
         c.rgb *= in.color.rgb;
-        if (param > 0) c.a += (1 - c.a) * param * tex.sample(edge, uv - float2(0.006, 0.07), level(4.5)).a * smoothstep(1.26, 1.04, uv.y);
+        // The garland: the room's light from behind, baked apart, in the room's colour
+        // (`clip` x, y, w). It's what the needles round its edge catch, so it adds where there's
+        // hardly any cover too, and the outline melts into the light behind it.
+        if (param > 0) c.rgb += rim.sample(edge, uv).rgb * float3(in.clip.x, in.clip.y, in.clip.w);
         c *= 1 - smoothstep(1 - in.extra.x, 1.0, abs(p.x)); break;
     }
     case 18: { // its lamps: three lots of them, lit below a line, and what they light
@@ -408,6 +409,12 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
         float star = (rays * 0.9 + exp(-r2 * 40) * 0.8) * saturate(1.2 - 1.2 * d);
         float wide = max(0.476 * param, 0.02), round = smoothstep(wide, wide * 0.8, sqrt(r2)) * 0.012 / (wide * wide);
         c = float4(in.color.rgb * mix(star, min(round, 1.0), saturate(param * 4)), 0); break;
+    }
+    case 22: { // the lens and the film, over everything: darker corners (`param`), a still grain (`extra.x`)
+        float2 q = p * 0.5; float dark = param * smoothstep(0.08, 0.75, dot(q, q));
+        // Two sizes of it. It lightens by adding and darkens by covering, as that's all a sprite can do.
+        float2 at = floor(in.position.xy); float n = hash2(at) + hash2(floor(at * 0.5) + 37.0) - 1;
+        c = float4(float3(max(n, 0.0) * in.extra.x * (1 - dark)), dark + max(-n, 0.0) * in.extra.x * 1.6 * (1 - dark)); break;
     }
     case 16: { // snow heaped against something
         float top = -0.55 + 0.9 * p.x * p.x + 0.12 * sin(p.x * 7);

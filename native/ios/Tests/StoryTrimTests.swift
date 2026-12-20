@@ -245,6 +245,102 @@ final class StoryTrimTests: XCTestCase {
         return best
     }
 
+    /// One camera for everything: how far a thing is says how large its blur is, and the room's
+    /// lamps, which are all far, differ a little in size and not a lot.
+    func testDistanceSetsTheSizeOfEveryBlur() throws {
+        XCTAssertEqual(StoryLens.spread(at: 1), 0, "the garland is in focus")
+        XCTAssertEqual(StoryLens.spread(at: 1e9), StoryLens.aperture - StoryLens.sharp, accuracy: 1e-6, "endlessly far, the whole aperture")
+        var before = 0.0
+        for d in stride(from: 1.05, to: 30, by: 0.05) { XCTAssertGreaterThan(StoryLens.spread(at: d), before); before = StoryLens.spread(at: d) }
+        XCTAssertEqual(StoryLens.spread(at: 2) / StoryLens.aperture, 0.5, accuracy: 0.05, "twice as far: half the aperture")
+        // Hung level with the garland but further off, a thing is nearer the eye's own height.
+        XCTAssertEqual(StoryLens.height(-1, at: 1), -1)
+        XCTAssertGreaterThan(StoryLens.height(-1, at: StoryStage.far), -1)
+        XCTAssertLessThan(StoryLens.height(-1, at: StoryStage.far), StoryLens.horizon)
+        let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        for style in GlobeStyle.allCases where style != .classic {
+            let room = try GlobeRoom(style, device: device), info = room.info
+            XCTAssertEqual(Double(info.aperture), StoryLens.aperture, accuracy: 1e-6, "\(style): the room was rendered through the book's lens")
+            XCTAssertGreaterThan(room.count.wall, 20, "\(style): lamps on the far wall")
+            XCTAssertGreaterThan(room.count.mid, 20, "\(style): and on the tree")
+            // The disc of each lamp, in screen widths, as `globeLampVertex` has it.
+            let discs = stride(from: 0, to: info.lamps.count, by: 8).map { Double(info.aperture * (1 - info.focus / info.lamps[$0 + 1])) }
+            let small = try XCTUnwrap(discs.min()), large = try XCTUnwrap(discs.max())
+            XCTAssertGreaterThan(large / small, 1.15, "\(style): nearer lamps make smaller discs")
+            XCTAssertLessThan(large / small, 1.9, "\(style): but not by much")
+            XCTAssertLessThanOrEqual(large, StoryLens.aperture)
+            for (i, d) in discs.enumerated() { XCTAssertEqual(d, StoryLens.spread(at: Double(info.lamps[i * 8 + 1] / info.focus)) + StoryLens.sharp, accuracy: 1e-5) }
+            // The camera's walk moves a plate by less the further it is.
+            let u = room.uniforms(along: 3 * StoryStage.spacing, eye: info.eye)
+            XCTAssertEqual(u[1].w, Float(3 * StoryStage.spacing) * info.width, accuracy: 1e-5)
+            XCTAssertGreaterThan(info.wall.depth, info.mid.depth)
+            // Both plates reach as far as the book does, and a screen's half more.
+            let walk = Float(13 * StoryStage.spacing) * info.width, half = 0.5 * info.width / info.focus
+            for plate in [info.wall, info.mid] {
+                XCTAssertLessThanOrEqual(plate.from, (0 - info.at) / plate.depth - half, "\(style): the plate covers the cover")
+                XCTAssertGreaterThanOrEqual(plate.to, (walk - info.at) / plate.depth + half, "\(style): and the last page")
+            }
+        }
+    }
+
+    /// The garland and the strand behind it are stretches laid end to end: each begins where
+    /// the one before ends, and together they reach across the screen wherever the book is open.
+    func testGarlandsReachAcrossWithoutAGap() {
+        for style in [GlobeStyle.hearth, .classic] {
+            var words = StoryWords()
+            words.style = style
+            let book = StoryBook(months: months(), words: words), stage = StoryStage(book: book, height: Self.phone)
+            for step in 0...(book.count - 1) * 8 {
+                let position = Double(step) / 8
+                let draws = stage.draws(at: position, t: 5, stir: 0, sinceEnd: 0) { _ in 1 }
+                for name in ["garland", "garland-far"] {
+                    let tiles = draws.filter { $0.texture == name }.map(\.sprite.place).sorted { $0.x < $1.x }
+                    XCTAssertFalse(tiles.isEmpty, "\(style) \(name) at \(position)")
+                    guard let first = tiles.first, let last = tiles.last else { continue }
+                    XCTAssertLessThanOrEqual(first.x - first.z, -0.5, "\(style) \(name) at \(position): reaches the left edge")
+                    XCTAssertGreaterThanOrEqual(last.x + last.z, 0.5, "\(style) \(name) at \(position): and the right")
+                    for (a, b) in zip(tiles, tiles.dropFirst()) { XCTAssertEqual(a.x + a.z, b.x - b.z, accuracy: 1e-4, "\(style) \(name) at \(position): no gap, no overlap") }
+                }
+            }
+            // What hangs behind the garland hangs from the strand behind it, which is lower on the screen.
+            let far = stage.ornaments(of: book.pages[0]).filter(\.behind)
+            XCTAssertFalse(far.isEmpty)
+            for o in far { XCTAssertGreaterThan(o.hook, StoryStage.garlandY(o.x, half: Self.phone / 2) - 0.02); XCTAssertLessThan(o.hook, o.y - o.r) }
+        }
+    }
+
+    /// Where one stretch of garland meets the next, the picture goes on: the columns either
+    /// side of the join differ no more than neighbouring columns do anywhere else.
+    func testTheGarlandHasNoSeam() async throws {
+        let (renderer, book, globe) = try await ready(.hearth)
+        // Half way between two pages the join is in the middle of the screen.
+        let shot = try draw(renderer, book, globe, at: 9.5), w = shot.width, top = 0, bottom = Int(0.24 * Double(w))
+        func step(_ i: Int) -> Double {
+            var sum = 0
+            for j in top..<bottom { for c in 0..<3 { sum += abs(Int(shot.pixels[(j * w + i) * 4 + c]) - Int(shot.pixels[(j * w + i + 1) * 4 + c])) } }
+            return Double(sum) / Double((bottom - top) * 3)
+        }
+        let all = (w / 4..<3 * w / 4).map(step).sorted(), usual = all[all.count / 2], most = all[all.count * 95 / 100]
+        let join = max(step(w / 2 - 2), step(w / 2 - 1), step(w / 2), step(w / 2 + 1))
+        XCTAssertGreaterThan(usual, 1, "there's a garland to look at")
+        XCTAssertLessThanOrEqual(join, most * 1.3, "the join is no rougher than the roughest of the rest")
+    }
+
+    /// The room behind is a camera's view: it passes as the pages turn, and where a lamp is, light is added.
+    func testTheRoomPassesBehindTheGlobe() async throws {
+        let (renderer, book, globe) = try await ready(.hearth)
+        let a = try draw(renderer, book, globe, at: 2), b = try draw(renderer, book, globe, at: 6)
+        // Left of the globe, under the garland: nothing hangs there on either page that doesn't on the other... the room does.
+        let box = (x: -0.49...(-0.40), y: (-0.42)...(-0.20))
+        let one = mean(a, x: box.x, y: box.y), other = mean(b, x: box.x, y: box.y)
+        XCTAssertGreaterThan(abs(one.x - other.x) + abs(one.y - other.y) + abs(one.z - other.z), 6, "another part of the room four pages on")
+        // The tree's lamps are behind the second page: the brightest tenth of that strip is well above its middle.
+        var lights: [Int] = []
+        for j in Int(Double(a.height) / 2 - 0.5 * Double(a.width))..<Int(Double(a.height) / 2 - 0.2 * Double(a.width)) { for i in 0..<a.width / 8 { lights.append(Int(a.pixels[(j * a.width + i) * 4 + 1])) } }
+        lights.sort()
+        XCTAssertGreaterThan(lights[lights.count * 97 / 100], lights[lights.count / 2] + 25, "discs of light stand out from the room")
+    }
+
     /// Snowflakes hang clear of the photos you can tap, above the globe, and so do the tree's.
     func testSnowflakesKeepClear() {
         let book = StoryBook(months: months(), words: StoryWords())

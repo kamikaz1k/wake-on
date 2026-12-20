@@ -7,7 +7,7 @@ struct StorySprite {
     /// In the shader's order. `ornament` and `star` are no longer drawn: crystal and the baked tree took their place.
     enum Kind: Float {
         case backdrop, inside, cutout, mound, glass, base, ornament, picture, glow, snow, heart, petal, leaf, thread, star, shadow, drift,
-             lit, shine, crystal, flake, glint
+             lit, shine, crystal, flake, glint, grade
     }
     /// Centre and half size.
     var place: SIMD4<Float>
@@ -29,13 +29,20 @@ struct StoryDraw {
 /// fast it passes all follow from how far it is. Distances are in those of the garland, which is
 /// in focus: 0.8 is a fifth nearer the reader.
 enum StoryLens {
-    /// How far a point spreads, in screen widths, for something endlessly far away.
-    static let aperture = 0.035
+    /// How far a point spreads, in screen widths, for something endlessly far away. With the
+    /// garland 1.42 m off and a screen's width 0.36 m there, that's a 140 mm lens at f/4.8; the
+    /// room behind (scripts/trim/room.js) is rendered through the same one.
+    static let aperture = 0.045
+    /// Where the eye's own height is on the screen, in screen widths below the middle: things
+    /// hung level with each other close on this line the further off they are.
+    static let horizon = -0.52
     /// Spread too small to see: within this, a thing is sharp.
     static let sharp = 0.0017
 
     /// A thing of this size, as large as it looks from here.
     static func size(_ real: Double, at distance: Double) -> Double { real / distance }
+    /// How high on the screen something is that would be at `y` if it hung where the garland does.
+    static func height(_ y: Double, at distance: Double) -> Double { horizon + (y - horizon) / distance }
     /// The radius of the disc a point spreads into, in screen widths.
     static func spread(at distance: Double) -> Double { max(0, aperture * abs(distance - 1) / distance - sharp) }
 }
@@ -102,7 +109,8 @@ struct StoryStage {
 
     /// The ornate globe at a moment: which page is in it (0 for the cover), how far it has turned
     /// on its stand, and how much the room shows.
-    struct Moment: Equatable { var index: Int, turn: GlobeTurn, alpha: Double, place: GlobePlace }
+    /// `along`: how far the camera has come along the garland, in screen widths; the room behind passes by as much, slower for being far.
+    struct Moment: Equatable { var index: Int, turn: GlobeTurn, alpha: Double, place: GlobePlace, along = 0.0 }
 
     /// Nil for the classic book. There's one globe: changing the page turns its stand once round,
     /// and the snow with it. What's inside is flat, so it never turns far enough to be seen
@@ -119,8 +127,12 @@ struct StoryStage {
         var turn = GlobeTurn(yaw: 2 * .pi * along, sway: Self.sway * sin(2 * .pi * part), mist: Self.ease(half / 0.44), clear: 1 - Self.ease((half - 0.04) / 0.38))
         if let flight, flight.page == index { turn.mist = max(turn.mist, flight.mist); turn.clear = min(turn.clear, 1 - flight.mist) }
         return Moment(index: index, turn: turn, alpha: 1 - Self.ease((position - last) / 0.6),
-                      place: GlobePlace(frame: height / r, middle: floor / r))
+                      place: GlobePlace(frame: height / r, middle: floor / r), along: position * Self.spacing)
     }
+
+    /// How much darker the corners are, and how strong the grain is (of white). The grain keeps
+    /// still: grain that changed every frame would be a flicker on everything that hangs still.
+    static let vignette = 0.42, grain = 0.014
 
     /// The furthest the photo and its people turn from the reader, in radians.
     static let sway = 0.3
@@ -137,6 +149,7 @@ struct StoryStage {
         for globe in shown("globe") < 1 ? ["globe-before", "globe"] : ["globe"] {
             out.append(sprite(.picture, 0, 0, 0.5, half, alpha: moment.alpha * shown(globe), color: SIMD3(1, 1, 1), texture: globe))
         }
+        strand(at: position, t: t, night: 1 - moment.alpha, shown: shown, into: &out)
         for index in 0..<book.count {
             let x = (Double(index) - position) * Self.spacing
             guard abs(x) < 1.12 else { continue }
@@ -151,6 +164,9 @@ struct StoryStage {
             out.append(draw)
         }
         fly(position, to: (0, 0.59 - 2.047 * 0.59 / moment.place.middle, 0.59 / moment.place.middle), t: t, shown: shown, into: &out)
+        // One lens and one film for all of it: the corners fall off and a fine grain lies over
+        // the globe, the garland and what hangs from it alike. The globe's own picture has neither.
+        out.append(sprite(.grade, 0, 0, 0.5, half, alpha: 1, color: SIMD3(0, 0, 0), param: Self.vignette, extra: SIMD4(Float(Self.grain), 0, 0, 0)))
         return out
     }
 
@@ -178,6 +194,7 @@ struct StoryStage {
         out.append(StoryDraw(sprite: StorySprite(place: SIMD4(0, 0, 0.5, Float(half)), look: SIMD4(0, Kind.backdrop.rawValue, 1, 0),
                                                  color: SIMD4(top, 1), clip: SIMD4(low, 1),
                                                  extra: SIMD4(Float(position * Self.spacing), Float(t), Float(half), Float(Self.ground)))))
+        if only == nil { strand(at: position, t: t, night: 1, shown: shown, into: &out) }
         for index in 0..<book.count {
             // Seen from a room, the tree's page hardly moves: the room fades into it.
             let x = (Double(index) - position) * (only == nil ? Self.spacing : 0.06)
@@ -200,8 +217,16 @@ struct StoryStage {
             let x = across - 1.3 * (across / 1.3).rounded(.down) - 0.65
             let fall = Self.hash(h * 2.1 + 9) * height + t * speed
             let y = fall.truncatingRemainder(dividingBy: height) - half
-            let size = 0.003 + 0.008 * near * near
-            out.append(sprite(.snow, x, y, size, size, alpha: 0.35 + 0.4 * near, color: SIMD3(1, 1, 1)))
+            guard only != nil else {
+                let size = 0.003 + 0.008 * near * near
+                out.append(sprite(.snow, x, y, size, size, alpha: 0.35 + 0.4 * near, color: SIMD3(1, 1, 1)))
+                continue
+            }
+            // Before the tree as a camera sees it: flakes of one size at their own distances, the
+            // near ones passing faster. Out of focus a flake is a larger, fainter disc with an
+            // edge, as its light is spread over it.
+            let distance = 1 / (0.55 + 0.85 * near), flake = StoryLens.size(0.0030, at: distance), spread = StoryLens.spread(at: distance), size = flake + spread
+            out.append(sprite(.snow, x, y, size, size, alpha: min(0.8, 4 * flake * flake / (size * size)), color: SIMD3(1, 1, 1), param: spread / size))
         }
         return out
     }
@@ -269,7 +294,8 @@ struct StoryStage {
         init(_ x: Double, _ y: Double, real: Double, distance: Double, half: Double) {
             (self.x, self.y, self.distance) = (x, y, distance)
             r = StoryLens.size(real, at: distance)
-            hook = distance < 0.9 ? -half - 0.02 : StoryStage.garlandY(x, half: half)
+            // What hangs behind the garland hangs from the strand behind it.
+            hook = distance < 0.9 ? -half - 0.02 : distance > 1.12 ? StoryStage.strandY(x * distance, half: half) : StoryStage.garlandY(x, half: half)
         }
     }
     @dynamicMemberLookup struct Ornament {
@@ -535,6 +561,29 @@ struct StoryStage {
         return -half + 0.085 + 0.085 * pow(abs(sin(2 * .pi * u)), 0.8)
     }
 
+    /// A second strand hangs further off (as `FAR` in scripts/trim/pack.js, which put it out of
+    /// focus by as much): smaller, nearer the eye's level, its swags between the garland's.
+    static let far = 1.30
+    /// Its line where it's `x` along (from a page's middle, as measured at the garland).
+    static func strandY(_ x: Double, half: Double) -> Double { StoryLens.height(garlandY(x + spacing / 4, half: half), at: far) }
+
+    /// The far strand, all the way along: it passes slower than the garland, so its stretches
+    /// aren't the pages'. `night`: as for the garland.
+    private func strand(at position: Double, t: Double, night: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
+        let room = book.style.trim, dusk = GlobeStyle.night
+        let light = (room.light + (dusk.light - room.light) * Float(night)) * 0.62, lamps = room.lamps + (dusk.lamps - room.lamps) * night
+        let depth = Self.spacing * Self.garlandShape / 2, wide = Self.spacing / 2 / Self.far
+        for tile in -2...book.count {
+            let x = ((Double(tile) + 0.75 - position) * Self.spacing) / Self.far
+            guard abs(x) < 0.5 + wide else { continue }
+            let y = StoryLens.height(-half + depth, at: Self.far)
+            out.append(sprite(.lit, x, y, wide, depth / Self.far, alpha: shown("garland-far"), color: light, texture: "garland-far"))
+            // Its bulbs are small discs. Steady: far off, a change in one would read as a flicker.
+            out.append(sprite(.shine, x, y, wide, depth / Self.far, alpha: shown("garland-far-lights"), color: Self.rgb(0xFFB866), texture: "garland-far-lights",
+                              param: -2, extra: SIMD4(Float(lamps * 2.2), Float(lamps * 2.2), Float(lamps * 2.2), 0)))
+        }
+    }
+
     /// A page's stretch of fir, its fairy lights, and the snowflakes that hang from it.
     /// `night`: 0 in the book's room … 1 out of doors, where the tree stands.
     private func garland(_ x: Double, index: Int, t: Double, night: Double, shown: (String) -> Double, into out: inout [StoryDraw]) {
@@ -548,14 +597,14 @@ struct StoryStage {
         }
         for f in all.sorted(by: { $0.distance > $1.distance }) where !f.near { hang(f) }
         defer { for f in all where f.near { hang(f) } }
-        // The sprite reaches below the picture, for the shadow on the wall to end softly in.
-        let depth = Self.spacing * Self.garlandShape / 2, below = 0.3
-        out.append(sprite(.lit, x, -half + depth * (1 + below), Self.spacing / 2, depth * (1 + below), alpha: shown("garland"), color: light, texture: "garland",
-                          param: room.shadow * (1 - night), extra: SIMD4(0, 0, Float(below), 0)))
-        // Every third bulb together, each lot at its own pace.
-        func twinkle(_ i: Double) -> Float { Float(lamps * (0.8 + 0.2 * sin(t * (1.1 + 0.43 * i) + i * 2.1 + Double(index)))) }
+        let depth = Self.spacing * Self.garlandShape / 2, rim = room.rim + (dusk.rim - room.rim) * Float(night)
+        var fir = sprite(.lit, x, -half + depth, Self.spacing / 2, depth, alpha: shown("garland"), color: light, texture: "garland", param: 1)
+        fir.sprite.clip = SIMD4(rim.x, rim.y, 0, rim.z)
+        out.append(fir)
+        // Its bulbs, steady: nothing on the page twinkles.
+        let lit = Float(lamps * 0.9)
         out.append(sprite(.shine, x, -half + depth, Self.spacing / 2, depth, alpha: shown("garland-lights"), color: Self.rgb(0xFFB866), texture: "garland-lights",
-                          param: -2, extra: SIMD4(twinkle(0), twinkle(1), twinkle(2), 0)))
+                          param: -2, extra: SIMD4(lit, lit, lit, 0)))
     }
 
     private func sprite(_ kind: Kind, _ x: Double, _ y: Double, _ w: Double, _ h: Double, alpha: Double, color: SIMD3<Float>,

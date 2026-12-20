@@ -87,6 +87,8 @@ struct GlobeDesign {
     let room, background, caustic: MTLTexture
     /// Direction and size, colour and size of disc, for each small light.
     let lights: [SIMD4<Float>]
+    /// The room behind the table, as a camera sees it. Without it, a plain blur of `room`.
+    let plates: GlobeRoom?
     var parts: [Part] { [body, plate] + (feet.map { [$0] } ?? []) }
 
     init(_ style: GlobeStyle, device: MTLDevice) throws {
@@ -163,6 +165,7 @@ struct GlobeDesign {
             lights.append(SIMD4(l.col[i], l.col[i + 1], l.col[i + 2], l.col[i + 3]))
         }
         self.lights = lights
+        plates = try? GlobeRoom(style, device: device)
     }
 
     static func v(_ a: [Float], _ w: Float) -> SIMD4<Float> { SIMD4(a[0], a[1], a[2], w) }
@@ -186,6 +189,69 @@ struct GlobeDesign {
             line.draw(at: CGPoint(x: (w - box.width + size * text.spacing) / 2, y: h * text.ty - box.height / 2))
         }.cgImage
     }
+}
+
+/// The room the globe's table stands in, far out of focus: path-traced by scripts/trim/room.js
+/// through the book's lens (`StoryLens`) and packed by rooms.js into plates.globe. Two plates, the
+/// far wall and what stands in the middle of the room, pass at their own speeds as the pages
+/// turn; the small lamps are a list, each drawn as the disc the lens makes of it.
+struct GlobeRoom {
+    /// A plate: how far away what's on it is (metres), the tangents its sides are at, and the
+    /// light of its white.
+    struct Plate: Decodable { var depth, from, to, scale: Float }
+    struct Info: Decodable {
+        /// Where the camera stood along its walk, the tangents of the plates' top and bottom, the
+        /// eye's height; the lens: how far it's focused, a screen's width there, its `StoryLens.aperture`.
+        var at, top, bottom, eye, focus, width, aperture: Float
+        var wall, mid: Plate
+        /// Eight numbers a lamp: x, how far, height, how far its plate is; red, green, blue, how much is cut off.
+        var lamps: [Float]
+    }
+    private struct Rooms: Decodable { var rooms: [String: Info] }
+    let info: Info
+    let wall, mid: MTLTexture
+    /// The wall's lamps first, then those in the middle of the room.
+    let lamps: MTLBuffer?
+    let count: (wall: Int, mid: Int)
+
+    init(_ style: GlobeStyle, device: MTLDevice) throws {
+        let file = try GlobeFile("plates"), name = style.rawValue
+        guard let info = try JSONDecoder().decode(Rooms.self, from: file.json).rooms[name] else { throw GlobeFile.Failure.damaged(name) }
+        self.info = info
+        /// A JPEG's pixels, four bytes each.
+        func pixels(_ part: String) throws -> (Data, Int, Int) {
+            guard let size = file.parts[part], let source = CGImageSourceCreateWithData(try file.data(part) as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  let canvas = StoryArt.canvas(size.w, size.h), let data = canvas.data else { throw GlobeFile.Failure.damaged(part) }
+            canvas.draw(image, in: CGRect(x: 0, y: 0, width: size.w, height: size.h))
+            return (Data(bytes: data, count: size.w * size.h * 4), size.w, size.h)
+        }
+        func texture(_ part: String, alpha: String? = nil) throws -> MTLTexture {
+            var (data, w, h) = try pixels(part)
+            if let alpha {
+                let cover = try pixels(alpha).0
+                for i in 0..<w * h { data[i * 4 + 3] = cover[i * 4 + 1] }
+            }
+            guard let texture = GlobeInside.texture(device, data, w, h, .bgra8Unorm) else { throw GlobeFile.Failure.damaged(part) }
+            return texture
+        }
+        wall = try texture(name + "Wall")
+        mid = try texture(name + "Mid", alpha: name + "MidAlpha")
+        var rows = stride(from: 0, to: info.lamps.count - 7, by: 8).map { i in (SIMD4(info.lamps[i], info.lamps[i + 1], info.lamps[i + 2], info.lamps[i + 3]), SIMD4(info.lamps[i + 4], info.lamps[i + 5], info.lamps[i + 6], info.lamps[i + 7])) }
+        let far = rows.filter { $0.0.w == info.wall.depth }, near = rows.filter { $0.0.w != info.wall.depth }
+        rows = far + near
+        count = (far.count, near.count)
+        lamps = rows.isEmpty ? nil : rows.flatMap { [$0.0, $0.1] }.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count) }
+    }
+
+    /// For the shaders: `GlobeRoomU`. `along`: how far the camera has walked, in screen widths. `eye`: its height, metres.
+    func uniforms(along: Double, eye: Float) -> [SIMD4<Float>] {
+        [SIMD4(info.at, info.top, info.bottom, info.eye), SIMD4(info.focus, info.width, info.aperture, Float(along) * info.width),
+         SIMD4(info.wall.depth, info.wall.from, info.wall.to, info.wall.scale), SIMD4(info.mid.depth, info.mid.from, info.mid.to, info.mid.scale), SIMD4(eye, 0, 0, 0)]
+    }
+    /// A ball's radius in metres: the globe is as large beside the room as it is on the screen.
+    var radius: Float { info.width * 0.36 }
+    /// The table top's height.
+    static let table: Float = 0.75
 }
 
 /// What stands in the ball for one photo: the trees and lamp every globe has, the photo on an
