@@ -235,12 +235,11 @@ final class StoryPlayer {
         return hit
     }
 
-    /// The storm the book opens in, if there's any left.
-    private func weather(_ dt: Double, now: Double, height: Double, still: Bool) -> [StoryDraw] {
-        guard var storm else { return [] }
+    /// Moves the storm the book opens in along.
+    private func weather(_ dt: Double, now: Double, still: Bool) {
+        guard var storm else { return }
         let hid = storm.covers
-        // The first steps fill the air.
-        storm.step(dt, ready: book.map { renderer?.ready($0, page: page, now: now) ?? 0 } ?? 0, height: height, still: still)
+        storm.step(dt, ready: book.map { renderer?.ready($0, page: page, now: now) ?? 0 } ?? 0, still: still)
         slowest = max(slowest, dt)
         if hid, !storm.covers {
             // The same wind shakes the globe.
@@ -249,9 +248,8 @@ final class StoryPlayer {
             VoiceSessionController.appLog("story_open page=\(page) ms=\(Int((now - opened) * 1000)) slowest_frame_ms=\(Int(slowest * 1000))")
             slowest = 0
         }
-        self.storm = storm.over ? nil : storm
         if storm.over { VoiceSessionController.appLog("story_clear slowest_frame_ms=\(Int(slowest * 1000))") }
-        return storm.over ? [] : storm.draws(height: height, style: style, still: still)
+        self.storm = storm.over ? nil : storm
     }
 
     /// `still` (Reduce Motion): nothing falls or sways, and pages change at once.
@@ -260,9 +258,12 @@ final class StoryPlayer {
         let flight = flight(now), gap = last.map { now - $0 } ?? 0
         let dt = min(max(gap, 0), 0.1), before = position
         last = now
-        let cover = weather(dt, now: now, height: height, still: still)
+        weather(dt, now: now, still: still)
         // Until the storm is about to clear, there's only the storm.
-        guard let book, !hidden || renderer.ready(book, page: page, now: now) > 0.9 else { return renderer.encode(cover, to: pass, height: height) }
+        guard let book, !hidden || renderer.ready(book, page: page, now: now) > 0.9 else {
+            let globe = StoryStage(book: book ?? StoryBook(months: [], words: StoryWords.load()), height: height).place(at: position)
+            return renderer.encode([], to: pass, height: height, storm: storm.map { ($0, globe, style, dt, still) })
+        }
         if grabbed != nil || still {
             if still, grabbed == nil { position = Double(page) }
         } else if book.style == .classic {
@@ -281,8 +282,9 @@ final class StoryPlayer {
         if grabbed != nil, dt > 0 { speed = min(max((position - before) / dt, -3), 3) }
         let stage = StoryStage(book: book, height: height, flight: still ? nil : flight)
         let draws = stage.draws(at: position, t: still ? 0 : now.truncatingRemainder(dividingBy: 10_000), stir: still ? 0 : stir,
-                                sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) } + cover
-        return renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, still ? 0 : dt, now, nil) })
+                                sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) }
+        return renderer.encode(draws, to: pass, height: height, globe: stage.moment(at: position).map { ($0, stage, still ? 0 : dt, now, nil) },
+                               storm: storm.map { ($0, stage.place(at: position), style, dt, still) })
     }
 }
 

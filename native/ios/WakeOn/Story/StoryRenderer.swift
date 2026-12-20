@@ -202,6 +202,8 @@ final class StoryRenderer {
         if let image = await StoryArt.small(id) { set("small-\(id)", image) } else { asked.remove("small-\(id)"); missing.insert(id) }
     }
 
+    /// The blizzard, while there is one.
+    private(set) var air: StormAir?
     private var written: [String: String] = [:]
 
     /// Draws the words that changed.
@@ -221,14 +223,22 @@ final class StoryRenderer {
     }
 
     /// Nil when there's nothing to draw into.
-    func encode(_ draws: [StoryDraw], to pass: MTLRenderPassDescriptor, height: Double, globe: (moment: StoryStage.Moment, stage: StoryStage, dt: Double, now: Double, film: GlobeScene?)? = nil) -> MTLCommandBuffer? {
+    func encode(_ draws: [StoryDraw], to pass: MTLRenderPassDescriptor, height: Double, globe: (moment: StoryStage.Moment, stage: StoryStage, dt: Double, now: Double, film: GlobeScene?)? = nil,
+                storm: (storm: StoryStorm, globe: (x: Double, y: Double, r: Double), style: GlobeStyle, dt: Double, still: Bool)? = nil) -> MTLCommandBuffer? {
         let sprites = draws.map(\.sprite)
         guard let buffer = queue.makeCommandBuffer() else { return nil }
         if let globe, let target = pass.colorAttachments[0].texture {
             self.globe(globe.moment, of: globe.stage, dt: globe.dt, now: globe.now, size: CGSize(width: target.width, height: target.height), film: globe.film, into: buffer)
         }
-        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass),
-              let data = device.makeBuffer(bytes: sprites, length: MemoryLayout<StorySprite>.stride * sprites.count) else { return nil }
+        if storm == nil { air = nil } else if air == nil { air = StormAir(device: device) }
+        if let storm { air?.step(storm.storm, dt: storm.dt, height: height, globe: storm.globe, style: storm.style, into: buffer) }
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        defer {
+            if let storm { air?.draw(storm.storm, globe: storm.globe, style: storm.style, still: storm.still, pixels: pass.colorAttachments[0].texture?.width ?? 1, into: encoder) }
+            encoder.endEncoding()
+        }
+        guard !sprites.isEmpty else { return buffer }
+        guard let data = device.makeBuffer(bytes: sprites, length: MemoryLayout<StorySprite>.stride * sprites.count) else { return buffer }
         encoder.setRenderPipelineState(pipeline)
         encoder.setVertexBuffer(data, offset: 0, index: 0)
         var h = Float(height)
@@ -245,7 +255,6 @@ final class StoryRenderer {
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: end - start, baseInstance: start)
             start = end
         }
-        encoder.endEncoding()
         return buffer
     }
 

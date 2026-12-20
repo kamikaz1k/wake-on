@@ -7,7 +7,7 @@ struct StorySprite {
     /// In the shader's order. `ornament` and `star` are no longer drawn: crystal and the baked tree took their place.
     enum Kind: Float {
         case backdrop, inside, cutout, mound, glass, base, ornament, picture, glow, snow, heart, petal, leaf, thread, star, shadow, drift,
-             lit, shine, crystal, flake, glint, storm
+             lit, shine, crystal, flake, glint
     }
     /// Centre and half size.
     var place: SIMD4<Float>
@@ -130,6 +130,12 @@ struct StoryStage {
         book.pages.indices.contains(index - 1) ? (book.pages[index - 1].main, book.pages[index - 1].name) : (book.cover.first, "\(book.year)")
     }
 
+    /// Where the globe in view is on the screen.
+    func place(at position: Double) -> (x: Double, y: Double, r: Double) {
+        guard let moment = moment(at: position) else { return position < 0.5 ? (0, 0.18, 0.27) : Self.globe }
+        return (0, 0.59 - 2.047 * 0.59 / moment.place.middle, 0.59 / moment.place.middle)
+    }
+
     private func room(at position: Double, _ moment: Moment, t: Double, sinceEnd: Double, shown: (String) -> Double) -> [StoryDraw] {
         // The tree outside, only when it can be seen.
         var out = moment.alpha < 1 ? hills(at: position, t: t, stir: 0, sinceEnd: sinceEnd, shown: shown, only: book.count - 1) : []
@@ -150,7 +156,7 @@ struct StoryStage {
             draw.sprite.extra.x = book.style.pale ? 0 : 0.75
             out.append(draw)
         }
-        fly(position, to: (0, 0.59 - 2.047 * 0.59 / moment.place.middle, 0.59 / moment.place.middle), t: t, shown: shown, into: &out)
+        fly(position, to: place(at: position), t: t, shown: shown, into: &out)
         return out
     }
 

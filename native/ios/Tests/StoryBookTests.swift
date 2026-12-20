@@ -1,4 +1,5 @@
 import AVFoundation
+import Metal
 import XCTest
 @testable import WakeOn
 
@@ -81,21 +82,14 @@ final class StoryBookTests: XCTestCase {
 
     /// The book opens in a blizzard, which waits for what's behind it, but not for ever.
     func testTheStormClearsWhenThePageIsThere() {
-        func run(ready: @escaping (Double) -> Double, still: Bool = false) -> (hid: Double, whole: Double) {
+        func run(ready: (Double) -> Double, still: Bool = false) -> (hid: Double, whole: Double) {
             var storm = StoryStorm(), t = 0.0, hid = 0.0
-            XCTAssertFalse(storm.draws(height: 2.17, style: .ormolu, still: still).isEmpty, "there from the first frame")
             while !storm.over, t < 60 {
-                storm.step(1 / 60, ready: ready(t), height: 2.17, still: still)
+                storm.step(1 / 60, ready: ready(t), still: still)
                 t += 1 / 60
-                if storm.covers { hid = t }
-                let draws = storm.draws(height: 2.17, style: .ormolu, still: still)
-                XCTAssertTrue(draws.allSatisfy { $0.texture == nil && $0.sprite.place.x.isFinite && $0.sprite.place.w > 0 }, "needs no pictures")
-                if storm.covers {
-                    XCTAssertEqual(draws[0].sprite.look.z, 1, "hides everything")
-                    if !still { XCTAssertGreaterThan(draws.count, 250, "the air stays full") }
-                }
+                if storm.covers { hid = t; XCTAssertEqual(storm.share(still: still), 1, "hides everything"); XCTAssertEqual(storm.wind, 1) }
             }
-            XCTAssertTrue(storm.draws(height: 2.17, style: .ormolu, still: still).allSatisfy { $0.sprite.look.z < 0.02 }, "nothing left to vanish at once")
+            XCTAssertLessThan(storm.share(still: still), 0.02, "nothing left to vanish at once")
             return (hid, t)
         }
         XCTAssertEqual(run(ready: { _ in 1 }).hid, StoryStorm.least, accuracy: 0.05)
@@ -103,6 +97,44 @@ final class StoryBookTests: XCTestCase {
         XCTAssertEqual(run(ready: { _ in 0.5 }).hid, StoryStorm.most, accuracy: 0.05)
         let calm = run(ready: { _ in 1 }, still: true)
         XCTAssertLessThan(calm.whole - calm.hid, 1.2, "Reduce Motion: a short fade")
+    }
+
+    /// The storm is simulated: it fills the room and hides the page, its snow goes round the globe
+    /// and not through it, and once it clears the snow comes down and lies on the table.
+    @MainActor func testTheStormsSnowIsReal() throws {
+        let renderer = try XCTUnwrap(StoryRenderer()), height = 2.17, globe = (x: 0.0, y: 0.1, r: 0.3)
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: 220, height: 477, mipmapped: false)
+        d.usage = .renderTarget
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: d))
+        func frame(_ storm: StoryStorm, _ dt: Double) throws -> (pixels: [UInt8], flakes: [(p: SIMD4<Float>, v: SIMD4<Float>)]) {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
+            pass.colorAttachments[0].storeAction = .store
+            let commands = try XCTUnwrap(renderer.encode([], to: pass, height: height, storm: (storm, globe, .ormolu, dt, false)))
+            commands.commit(); commands.waitUntilCompleted()
+            XCTAssertNil(commands.error)
+            var pixels = [UInt8](repeating: 0, count: 220 * 477 * 4)
+            target.getBytes(&pixels, bytesPerRow: 880, from: MTLRegionMake2D(0, 0, 220, 477), mipmapLevel: 0)
+            let flakes = try XCTUnwrap(renderer.air).flakes.contents().bindMemory(to: (SIMD4<Float>, SIMD4<Float>).self, capacity: StormAir.count)
+            return (pixels, (0..<StormAir.count).map { (flakes[$0].0, flakes[$0].1) })
+        }
+        func through(_ f: [(p: SIMD4<Float>, v: SIMD4<Float>)]) -> Int { f.filter { $0.p.w == 0 && simd_distance(SIMD3($0.p.x, $0.p.y, $0.p.z), SIMD3(0, 0.1, 1)) < 0.299 }.count }
+        var storm = StoryStorm(), shot = try frame(storm, 0)
+        XCTAssertTrue(stride(from: 3, to: shot.pixels.count, by: 4).allSatisfy { shot.pixels[$0] >= 254 }, "nothing shows through, from the first frame")
+        for _ in 0..<60 { storm.step(1 / 60, ready: 0, still: false); shot = try frame(storm, 1 / 60) }
+        XCTAssertTrue(shot.flakes.allSatisfy { $0.p.w == 0 && $0.p.x.isFinite && $0.v.y.isFinite }, "it never runs out")
+        XCTAssertEqual(through(shot.flakes), 0, "none inside the glass")
+        let sideways = shot.flakes.map { Double($0.v.x) }, mean = sideways.reduce(0, +) / Double(sideways.count)
+        XCTAssertLessThan(mean, -0.4, "the wind carries it")
+        XCTAssertGreaterThan((sideways.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(sideways.count)).squareRoot(), 0.12, "each its own way")
+        while !storm.over { storm.step(1 / 60, ready: 1, still: false); if !storm.over { shot = try frame(storm, 1 / 60); XCTAssertEqual(through(shot.flakes), 0) } }
+        let lying = shot.flakes.filter { $0.p.w > 0 }
+        XCTAssertGreaterThan(lying.count, 500, "some of it settled")
+        XCTAssertTrue(lying.allSatisfy { abs($0.p.y - 0.64) < 1e-4 }, "on the table")
+        XCTAssertLessThan(shot.pixels.max() ?? 255, 12, "and the page is clear")
+        print("storm lying", lying.count, "blown away", shot.flakes.filter { $0.p.w < 0 }.count)
     }
 
     /// What the page in view needs is known, so it can come first.
