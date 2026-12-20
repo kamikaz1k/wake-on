@@ -19,10 +19,10 @@ const LOOKS = {
               moon: 0.75, fill: 5600, sky: 0.55 },
   // A noble fir: open, in clear tiers you can see between to the trunk, blue-grey, a dusting of snow, a harder moon.
   noble: { species: 'noble', whorls: 8, wide: 0.33, per: 7, between: 1, year: 0.085, rise: [-0.04, 0.65], tip: 0.5, hang: 0.0, bare: 0.28, taper: 0.9, frost: 0.45, pads: 0.12,
-           moon: 1.5, fill: 4200, sky: 0.45 },
+           moon: 1.5, fill: 4200, sky: 0.45, bulbs: 0.4 },   // bulbs: pale needles and snow throw back far more of their light
   // A spruce after snowfall: its boughs sweep down and up again, the twigs hang, snow lies on every one.
   spruce: { species: 'spruce', whorls: 12, wide: 0.33, per: 8, between: 8, year: 0.06, rise: [-0.32, 0.65], tip: 1.3, hang: 0.25, bare: 0.12, taper: 0.9, frost: 0.85, pads: 0.5,
-            moon: 0.9, fill: 6400, sky: 0.75 },
+            moon: 0.9, fill: 6400, sky: 0.75, bulbs: 0.2 },
 };
 const look = LOOKS[params.look || 'nordmann'], sp = SPECIES[look.species];
 /* The part of the picture the tree is in, for `detail`: left, top, right, bottom, in screen widths from its middle. */
@@ -171,7 +171,7 @@ scene.view_settings.view_transform = 'Standard'; scene.view_settings.look = 'Non
 const power = m => m.node_tree.nodes.get('Principled BSDF').inputs.get('Emission Strength');
 for (let g = 0; g < 3; g++) {
   if (!wanted.includes('abc'[g])) continue;
-  lit.forEach((m, i) => { power(m).default_value = i === g ? 55 : 0; });
+  lit.forEach((m, i) => { power(m).default_value = i === g ? 55 * (look.bulbs ?? 1) : 0; });
   shots['abc'[g]] = (await ba.render.frame({ path: params.out + '/tree-light-' + 'abc'[g] + '.png', percentage: params.lights || pct })).stats;
 }
 lit.forEach(m => { power(m).default_value = 0; });

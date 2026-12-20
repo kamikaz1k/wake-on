@@ -196,8 +196,10 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    The garland fades as you go in. So it stays sharp, the tree's file has a second picture of the
    tree alone at 3840 x 5120 (`sceneDetail`, 1.8 MB), which fades in over the page's own from
    1.1 times; it's read when zooming starts and let go on leaving the page (about 105 MB of
-   texture while it's there). Only the looks rendered with `detail` have one (`tree.js`); the
-   others go soft when zoomed. Leaving the page goes back to the whole of it. VoiceOver has a
+   texture while it's there). Only the looks rendered with `detail` have one (Nordmann and noble;
+   the spruce goes soft when zoomed). To make one, about 25 minutes of Cycles:
+   `ba --session t script --timeout_ms 3400000 --root scripts/trim --module_paths scripts/trim --params '{"out":"<its renders>","look":"spruce","samples":180,"passes":["detail"]}' scripts/trim/tree.js`,
+   then `node scripts/trim/looks.js pack tree spruce <its renders>` and `use tree spruce`. Leaving the page goes back to the whole of it. VoiceOver has a
    zoom action; with Reduce Motion it moves at once. The film is drawn without it.
 4. **Words (built).** Every line can be edited; until then it uses `StoryWords.lines`, which claim
    nothing about what happened. "Help Me Write" turns typed notes into a line with Apple's model on

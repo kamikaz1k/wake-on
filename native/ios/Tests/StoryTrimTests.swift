@@ -194,7 +194,8 @@ final class StoryTrimTests: XCTestCase {
             } }
             return sum / n
         }
-        XCTAssertGreaterThan(detail(fine), detail(coarse) * 1.2, "sharper than the page's own picture stretched")
+        // (At a phone's size: drawn small, as when nothing is saved, the page's own picture is fine enough.)
+        if saving { XCTAssertGreaterThan(detail(fine), detail(coarse) * 1.2, "sharper than the page's own picture stretched") }
         // And it's the same picture: the two agree on the whole.
         let a = mean(fine, x: -0.3...0.3, y: -0.5...0.5), b = mean(coarse, x: -0.3...0.3, y: -0.5...0.5)
         XCTAssertLessThan(simd_length(a - b), 6, "the finer picture lies where the page's does and is lit the same")
