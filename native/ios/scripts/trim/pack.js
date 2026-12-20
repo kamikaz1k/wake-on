@@ -45,11 +45,40 @@ const parts = {}, chunks = []; let at = 0;
 function put(name, data, w, h) { const z = zlib.deflateRawSync(data, { level: 9 }); parts[name] = { at, length: z.length, bytes: data.length, w, h, scale: 1 }; chunks.push(z); at += z.length; }
 const r = f => path.join(renders, f);
 
-// The garland: colour over black, and how much of it there is.
+/* Out of focus: every point spread evenly over a disc `radius` pixels across its half, as a lens
+   does, in light and not in stored colours, so a lamp opens into a disc. `data`: `n` bytes a
+   pixel, colours already times their cover; it repeats sideways. */
+function lens(data, w, h, n, radius) {
+  const light = new Float32Array(w * h * n), out = new Float32Array(w * h * n), at = [];
+  for (let i = 0; i < w * h; i++) for (let c = 0; c < n; c++) light[i * n + c] = n === 4 && c === 3 ? data[i * 4 + 3] / 255 : Math.pow(data[i * n + c] / 255, 2.2);
+  for (let dy = -Math.ceil(radius); dy <= Math.ceil(radius); dy++) for (let dx = -Math.ceil(radius); dx <= Math.ceil(radius); dx++) { const k = Math.min(1, Math.max(0, radius + 0.5 - Math.hypot(dx, dy))); if (k > 0) at.push([dx, dy, k]); }
+  const sum = at.reduce((s, a) => s + a[2], 0);
+  for (const [dx, dy, k] of at) for (let y = Math.max(0, -dy); y < Math.min(h, h - dy); y++) for (let x = 0; x < w; x++) {
+    const from = ((y + dy) * w + (x + dx + w) % w) * n, to = (y * w + x) * n; for (let c = 0; c < n; c++) out[to + c] += light[from + c] * k / sum; }
+  return Buffer.from(out.map((v, i) => Math.round(255 * (n === 4 && i % 4 === 3 ? v : Math.pow(v, 1 / 2.2)))));
+}
+// The garland: colour over black, and how much of it there is; the light that catches its edge
+// from behind; its lamps. And all of it again out of focus, for the strand that hangs further off.
 { const g = pixels(r('g/garland-base.png'), 2048), rgb = Buffer.alloc(g.w * g.h * 3), alpha = Buffer.alloc(g.w * g.h);
   for (let i = 0; i < g.w * g.h; i++) { const a = g.data[i * 4 + 3]; alpha[i] = a; for (let c = 0; c < 3; c++) rgb[i * 3 + c] = Math.round(g.data[i * 4 + c] * a / 255); }
   put('garland', jpeg(rgb, g.w, g.h, 3), g.w, g.h); put('garlandAlpha', alpha, g.w, g.h);
-  const l = lights(['a', 'b', 'c'].map(k => r(`g/garland-light-${k}.png`)), 1024, 1.25, 6, true); put('garlandLights', l.data, l.w, l.h); }
+  const rim = pixels(r('g/garland-rim.png'), 2048), edge = Buffer.alloc(g.w * g.h * 3);
+  for (let i = 0; i < g.w * g.h; i++) for (let c = 0; c < 3; c++) edge[i * 3 + c] = Math.round(rim.data[i * 4 + c] * rim.data[i * 4 + 3] / 255);
+  put('garlandRim', jpeg(edge, g.w, g.h, 4), g.w, g.h);
+  const l = lights(['a', 'b', 'c'].map(k => r(`g/garland-light-${k}.png`)), 1024, 1.25, 6, true); put('garlandLights', l.data, l.w, l.h);
+  // Half the size will do. As far out of focus as StoryStage hangs it (`far`): the disc's radius
+  // in screen widths, on a picture that is 1.15 of them wide at the garland and 1 / far of that there.
+  const FAR = 1.30, APERTURE = 0.045, W = 1024, radius = APERTURE * (FAR - 1) / FAR * W * FAR / 1.15;
+  const small = pixels(r('g/garland-base.png'), W), both = Buffer.alloc(W * small.h * 4), rimSmall = pixels(r('g/garland-rim.png'), W);
+  // With the light from behind already in it, in a plain warm white: it's nearer the room.
+  for (let i = 0; i < W * small.h; i++) { const a = small.data[i * 4 + 3]; both[i * 4 + 3] = a; for (let c = 0; c < 3; c++) both[i * 4 + c] = Math.min(255, Math.round(small.data[i * 4 + c] * a / 255 * 0.8 + 0.5 * rimSmall.data[i * 4 + c] * rimSmall.data[i * 4 + 3] / 255)); }
+  const soft = lens(both, W, small.h, 4, radius), farRGB = Buffer.alloc(W * small.h * 3), farAlpha = Buffer.alloc(W * small.h);
+  for (let i = 0; i < W * small.h; i++) { farAlpha[i] = soft[i * 4 + 3]; for (let c = 0; c < 3; c++) farRGB[i * 3 + c] = soft[i * 4 + c]; }
+  put('garlandFar', jpeg(farRGB, W, small.h, 3), W, small.h); put('garlandFarAlpha', farAlpha, W, small.h);
+  const tmp = path.join(renders, 'pack.jpg'); fs.writeFileSync(tmp, l.data);
+  const lit = run(['-i', tmp, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-']), litSoft = lens(lit, l.w, l.h, 3, radius);
+  fs.unlinkSync(tmp); put('garlandFarLights', jpeg(litSoft, l.w, l.h, 3), l.w, l.h);
+  console.log('StoryStage: the far strand', FAR, 'its discs', radius.toFixed(1), 'px'); }
 // The tree's page.
 { const t = pixels(r('t/tree-base.png'), 1440, 3); put('scene', jpeg(t.data, t.w, t.h, 3), t.w, t.h);
   const l = lights(['a', 'b', 'c'].map(k => r(`t/tree-light-${k}.png`)), 720, 1.3, 5); put('sceneLights', l.data, l.w, l.h);

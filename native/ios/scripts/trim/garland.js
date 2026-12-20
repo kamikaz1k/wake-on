@@ -1,7 +1,10 @@
 /* One page's stretch of fir garland with fairy lights, for trim.sh. It repeats: everything is
    built three times, one tile apart, and the camera sees exactly one tile.
-   params: out (folder), samples, percentage. Renders base.png (bulbs off, room light) and
-   light-a/b/c.png (only every third bulb, nothing else lit). */
+   params: out (folder), samples, percentage. Renders base.png (bulbs off; a lamp from the upper
+   left in front, as the globe has it, so it's bright on one shoulder and dark inside and below),
+   rim.png (only the room's light from behind and above, which catches the needles round its
+   edge: the app adds it in the room's colour) and light-a/b/c.png (only every third bulb, with
+   what it lights). */
 import bpy from 'bpy';
 import { rng, add, mul, norm, cross, turn, Shape, material, needles, ramp, greens, wood, bulb, place, cycles } from './fir.js';
 
@@ -16,9 +19,9 @@ scene.view_settings.look = 'AgX - High Contrast';
 const line = x => -M * (0.085 + 0.085 * Math.pow(Math.abs(Math.sin(2 * Math.PI * (x / tile + 0.5))), 0.8));
 const tangent = x => norm([0.004, 0, line(x + 0.002) - line(x - 0.002)]);
 
-const green = needles(0.22, 12), bark = wood();
+const green = needles(0.10, 12), bark = wood();
 ramp(green, greens);
-const o = { density: 1000, flat: 0.5, needle: 0.020, width: 0.0017, stem: 0.0015, every: 0.014 };
+const o = { density: 1000, flat: 0.5, needle: 0.022, width: 0.0018, stem: 0.0015, every: 0.014 };
 const sprays = [];
 for (let i = 0; i < 4; i++) { const s = new Shape(); s.spray(rng(20 + i), 0.11 + 0.015 * i, o); const ob = await s.upload('Spray' + i, [green, bark]); ob.hide_render = true; sprays.push(ob.data); }
 
@@ -52,17 +55,20 @@ kept.forEach((P, i) => {
   }
 });
 
-/* The room: a soft lamp from the upper left in front, a little from below, light through from
-   behind. Each stands once a tile, nine in a row, so the light repeats as the fir does and two
-   tiles meet without a seam. */
+/* The room: a lamp from the upper left in front, small enough to model it, a little back from
+   the table below, and light from behind and above. Each stands once a tile, nine in a row, so
+   the light repeats as the fir does and two tiles meet without a seam. */
 const copies = [-4, -3, -2, -1, 0, 1, 2, 3, 4], share = 1 / 2.37;
 const lamp = (name, power, size, loc, rot, color = [1, 1, 1]) => copies.map(k => {
   const l = bpy.data.lights.new(name + k, 'AREA'); l.energy = power * share; l.size = size; l.color = color;
   const ob = bpy.data.objects.new(name + k, l); scene.collection.objects.link(ob); ob.location = [loc[0] + k * tile, loc[1], loc[2]]; ob.rotation_euler = rot; return ob;
 });
-const room = [...lamp('Key', 330, 1.6, [-0.7, -1.9, 0.9], [1.05, 0, -0.35]), ...lamp('Fill', 14, 2.5, [0.9, -1.6, -1.2], [2.1, 0, 0.5]), ...lamp('Back', 130, 1.5, [0.2, 0.9, 0.7], [-0.9, 0, 0])];
+const front = [...lamp('Key', 300, 0.9, [-0.9, -1.5, 1.3], [0.85, 0, -0.55]), ...lamp('Fill', 9, 2.5, [0.9, -1.6, -1.2], [2.1, 0, 0.5])];
+const behind = [...lamp('Back', 260, 1.2, [0.25, 1.1, 0.75], [-0.98, 0, 0.2]), ...lamp('Low', 40, 1.5, [-0.4, 0.9, -0.9], [-2.2, 0, 0])];
+for (const l of behind) l.hide_render = true;
+const room = [...front, ...behind];
 const world = bpy.data.worlds.new('Room'); scene.world = world; world.use_nodes = true;
-const sky = world.node_tree.nodes.get('Background'); sky.inputs.get('Color').default_value = [0.6, 0.65, 0.75, 1]; sky.inputs.get('Strength').default_value = 0.035;
+const sky = world.node_tree.nodes.get('Background'); sky.inputs.get('Color').default_value = [0.6, 0.65, 0.75, 1]; sky.inputs.get('Strength').default_value = 0.02;
 
 const cam = bpy.data.cameras.new('Cam'), eye = bpy.data.objects.new('Cam', cam);
 scene.collection.objects.link(eye); scene.camera = eye;
@@ -72,9 +78,12 @@ await ba.session.save({ path: params.out + '/garland.blend' });
 const pct = params.percentage || 100, shots = {};
 shots.base = (await ba.render.frame({ path: params.out + '/garland-base.png', percentage: pct })).stats;
 if (!params.only) {
-  for (const l of room) l.hide_render = true;
+  for (const l of front) l.hide_render = true;
   sky.inputs.get('Strength').default_value = 0;
   scene.view_settings.view_transform = 'Standard'; scene.view_settings.look = 'None';
+  for (const l of behind) l.hide_render = false;
+  shots.rim = (await ba.render.frame({ path: params.out + '/garland-rim.png', percentage: pct })).stats;
+  for (const l of behind) l.hide_render = true;
   for (let g = 0; g < 3; g++) {
     lit.forEach((m, i) => { m.node_tree.nodes.get('Principled BSDF').inputs.get('Emission Strength').default_value = i === g ? 160 : 0; });
     shots['abc'[g]] = (await ba.render.frame({ path: params.out + '/garland-light-' + 'abc'[g] + '.png', percentage: pct })).stats;

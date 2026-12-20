@@ -166,7 +166,7 @@ final class StoryRenderer {
         let scale = film == nil ? pace.detail : 1
         let inside = standing.flatMap { standing in photo.map { living($0, standing.inside, moves: stage.book.moves, dt: dt, film: film != nil, into: commands) } }
         guard let texture = globe.draw(inside ?? empty, seen: seen, words: engravings[words], turn: moment.turn, dt: dt,
-                                       width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, into: commands) else { return }
+                                       width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, along: moment.along, into: commands) else { return }
         pictures["globe"] = Picture(texture: texture, since: film == nil ? sceneSince : -.infinity)
         if film == nil {
             commands.addCompletedHandler { [weak self] buffer in
@@ -320,7 +320,7 @@ final class StoryRenderer {
         var h = Float(height)
         encoder.setVertexBytes(&h, length: 4, index: 1)
         // What every crystal and ornament looks things up in.
-        for (index, key) in ["crystal", "ornament", "rooms"].enumerated() { encoder.setFragmentTexture(pictures[key]?.texture ?? blank, index: index + 1) }
+        for (index, key) in ["crystal", "ornament", "rooms", "garland-rim"].enumerated() { encoder.setFragmentTexture(pictures[key]?.texture ?? blank, index: index + 1) }
         // Runs that share a picture go together.
         var start = 0
         while start < draws.count {

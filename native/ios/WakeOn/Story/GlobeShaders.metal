@@ -103,7 +103,8 @@ static float3 tableAlbedo(constant GlobeU &u, float2 p, float blur, thread float
         rough += 0.08 * vein * keep;
         return mix(A, B, saturate(vein * keep * 0.9 + (fbm(q * 0.6) - 0.5) * 0.10 + 0.03));
     } else if (kind == 1) {
-        float2 q = float2(p.x * 0.22 + 1.3, p.y * 0.42 + 0.27);
+        // The boards run away from the reader: seen so low, grain that ran across would close up into streaks.
+        float2 q = float2(p.y * 0.22 + 1.3, p.x * 0.42 + 0.27);
         float bo = hash11(floor(q.y) * 7.31);
         q.x += bo * 13;
         float ring = fbm(float2(q.x * 1.6 + 0.6 * fbm(q * float2(1.2, 7.0)), q.y * 16 + fbm(q * float2(2, 12)) * 2.2));
@@ -150,6 +151,58 @@ fragment float4 globeRoom(GlobeQuad in [[stage_in]], constant GlobeU &u [[buffer
         c += lights[i].col.rgb * (r * r) / (rho * rho) * disc * (0.78 + 0.22 * smoothstep(0.5, 1.0, q) + 0.10 * smoothstep(0.86, 0.97, q));
     }
     return float4(c, 1);
+}
+
+// The room as a camera sees it (scripts/trim/room.js): two plates, the far wall and what stands in
+// the middle of the room, each the square root of its light. A plate is flat, so as the camera
+// walks along the garland it only slides, slower the further it is. Matches `GlobeRoom.uniforms`.
+struct GlobeRoomU {
+    float4 view;    // where the camera stood for the plates (metres along), tangent of their top, of their bottom, its eye's height
+    float4 lens;    // how far it's focused, a screen's width there, StoryLens.aperture, how far the camera has walked
+    float4 wall;    // how far, tangents of its left and right edge, the light of its white
+    float4 mid;
+    float4 live;    // the eye's height now
+};
+/// Tangents of the angle a pixel looks at, sideways and up, from straight down the room.
+static float2 tangents(constant GlobeU &u, float2 uv) {
+    float4 h = u.invVP * float4(uv * 2 - 1, 1, 1); float3 d = h.xyz / h.w - u.cam.xyz;
+    return d.xy / max(-d.z, 1e-4);
+}
+fragment float4 globePlate(GlobeQuad in [[stage_in]], constant GlobeU &u [[buffer(0)]], constant GlobeRoomU &r [[buffer(1)]], constant float4 &plate [[buffer(2)]], texture2d<float> tex [[texture(0)]]) {
+    float2 t = tangents(u, in.uv) + float2(r.lens.w - r.view.x, r.live.x - r.view.w) / plate.x;
+    float4 c = tex.sample(flat1, float2((t.x - plate.y) / (plate.z - plate.y), (r.view.y - t.y) / (r.view.y - r.view.z)));
+    return float4(c.rgb * c.rgb * c.rgb * plate.w, c.a);   // stored as cube roots (rooms.js)
+}
+
+// A small lamp, out of focus: the disc the lens makes of a point, as large as its distance says
+// (`StoryLens.spread`), and as much dimmer as it's larger. Even, a little brighter towards its
+// edge and a touch green there, as behind the focus; cut to a lemon by the lens's own barrel away
+// from the middle of the picture; and with a bite out of it where something stands in front.
+struct GlobeLamp { float4 at, col; };   // x, how far, height, how far its plate; colour; w: how much is cut off
+struct LampOut { float4 position [[position]]; float2 at; float3 col [[flat]]; float4 cut [[flat]]; float2 barrel [[flat]]; };
+vertex LampOut globeLampVertex(uint v [[vertex_id]], uint i [[instance_id]], constant GlobeU &u [[buffer(0)]], constant GlobeRoomU &r [[buffer(1)]], const device GlobeLamp *lamps [[buffer(2)]]) {
+    GlobeLamp l = lamps[i];
+    float far = l.at.y, rho = r.lens.z * (1 - r.lens.x / far), aspect = u.res.x / u.res.y;
+    float2 t = float2(l.at.x - r.view.x, l.at.z - r.view.w) / far - float2(r.lens.w - r.view.x, r.live.x - r.view.w) / l.at.w;
+    float4 c = u.vp * float4(u.cam.xyz + float3(t, -1) * 40, 1); float2 mid = c.xy / c.w, corner = float2(v & 1 ? 1 : -1, v & 2 ? 1 : -1) * 1.06;
+    // From the middle of the picture, in screen widths.
+    float2 field = float2(mid.x, mid.y / aspect) * 0.5; float seed = fract(sin(l.at.x * 12.9898 + l.at.z * 78.233) * 43758.5453) * 6.2832;
+    LampOut out;
+    out.position = float4(mid + corner * rho * 2 * float2(1, aspect), 0, 1);
+    out.at = corner; out.col = l.col.rgb * (0.03 / rho) * (0.03 / rho);
+    out.cut = float4(cos(seed), sin(seed), l.col.w, max(1.5 / (rho * u.res.x), 0.05));
+    out.barrel = 0.55 * field;
+    return out;
+}
+fragment float4 globeLamp(LampOut in [[stage_in]]) {
+    float2 p = in.at; float q = length(p), soft = in.cut.w;
+    float a = 1 - smoothstep(1 - soft, 1.0, q);
+    a *= 1 - smoothstep(1.22 - soft, 1.22, length(p + in.barrel));
+    if (in.cut.z > 0) a *= smoothstep(-0.10, 0.10, dot(p, in.cut.xy) + 1 - 2 * in.cut.z);
+    float rim = smoothstep(0.80, 0.97, q), prof = 0.80 + 0.12 * smoothstep(0.3, 1.0, q) + 0.22 * rim;
+    // Never quite even: the lens's own glass shows faintly in every disc, each its own way.
+    prof *= 1 + 0.05 * sin(p.x * 7 + in.cut.x * 9) * sin(p.y * 9 + in.cut.y * 7) + 0.03 * sin(q * 21 + in.cut.x * 5);
+    return float4(in.col * float3(1 - 0.06 * rim, 1 + 0.03 * rim, 1 - 0.04 * rim) * (a * prof), 0);
 }
 
 // MARK: The base
@@ -643,7 +696,7 @@ fragment float4 globeTable(TableOut in [[stage_in]], constant GlobeU &u [[buffer
     float3 alb = tableAlbedo(u, P.xz, blur * 2.5, rough, bump); float dBase = max(length(P.xz) - u.baseCol.w, 0.0);
     // The base's soft shadow, wider the further it falls.
     float4 lp = u.lightVP * float4(P, 1); float3 sc = float3(lp.x * 0.5 + 0.5, 0.5 - lp.y * 0.5, lp.z);
-    float lit = 0, rad = 0.006 + 0.03 * dBase + 0.05 * lift, jit = hash21(in.position.xy) * 6.2832;
+    float lit = 0, rad = 0.006 + 0.03 * dBase + 0.14 * lift, jit = hash21(in.position.xy) * 6.2832;
     for (int i = 0; i < 20; i++) { float rr = sqrt((float(i) + 0.5) / 20) * rad, th = float(i) * 2.39996 + jit; lit += step(sc.z - 0.004, shadow.sample(dots, sc.xy + rr * float2(cos(th), sin(th)))); }
     lit /= 20;
     // The ball's: a dark ring, with the light it gathered thrown into the middle.
@@ -685,5 +738,6 @@ fragment float4 globeFinal(GlobeQuad in [[stage_in]], constant GlobeU &u [[buffe
     c = max(c, 0.0); float l = dot(c, float3(0.2126, 0.7152, 0.0722)), la = aces(float3(l)).x; float3 b = c * (la / max(l, 1e-5));
     c = mix(aces(c), saturate(mix(b, float3(la), saturate((la - 0.55) * 1.6))), 0.45);
     c = mix(12.92 * c, 1.055 * pow(max(c, 1e-6), 1 / 2.4) - 0.055, step(0.0031308, c));
-    return float4(c + (hash21(in.position.xy + fract(u.keyIn.w) * 91.7) - 0.5) * u.post.w, 1);
+    // Only enough to hide the steps of eight bits, and still: the book lays its own grain over everything (StoryStage.grain).
+    return float4(c + (hash21(in.position.xy) - 0.5) * u.post.w, 1);
 }

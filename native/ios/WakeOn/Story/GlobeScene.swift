@@ -138,7 +138,8 @@ final class GlobeScene {
 
     /// `inside`: what stands in the ball. `seen`: how far its photo has faded in. `words`: the
     /// plate's. `turn`: where the pages have turned the globe to.
-    func draw(_ inside: GlobeInside, seen: Double, words: MTLTexture?, turn: GlobeTurn, dt: Double, width: Int, height: Int, place: GlobePlace, into commands: MTLCommandBuffer) -> MTLTexture? {
+    /// `along`: how far the book's camera has walked along the garland, in screen widths: the room passes behind.
+    func draw(_ inside: GlobeInside, seen: Double, words: MTLTexture?, turn: GlobeTurn, dt: Double, width: Int, height: Int, place: GlobePlace, along: Double = 0, into commands: MTLCommandBuffer) -> MTLTexture? {
         guard resize(width, height, place), let targets else { return nil }
         if fresh, let encoder = commands.makeComputeCommandEncoder() {
             encoder.setComputePipelineState(kit.start)
@@ -224,7 +225,32 @@ final class GlobeScene {
             blit.generateMipmaps(for: targets.mirror)
             blit.endEncoding()
         }
-        if !roomDrawn {
+        if let room = design.plates, let e = pass(targets.room) {
+            // The far wall, its lamps, what stands before it, and those lamps: back to front.
+            var u = room.uniforms(along: along, eye: GlobeRoom.table + view.eye * room.radius)
+            func plate(_ texture: MTLTexture, _ row: Int, _ blend: GlobeKit.Blend) {
+                e.setRenderPipelineState(kit.pipeline("globeQuad", "globePlate", hdr, blend: blend))
+                e.setFragmentBytes(view.rows, length: view.rows.count * 16, index: 0)
+                e.setFragmentBytes(&u, length: u.count * 16, index: 1)
+                var which = u[row]
+                e.setFragmentBytes(&which, length: 16, index: 2)
+                e.setFragmentTexture(texture, index: 0)
+                e.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            }
+            func lamps(_ from: Int, _ count: Int) {
+                guard let buffer = room.lamps, count > 0 else { return }
+                e.setRenderPipelineState(kit.pipeline("globeLampVertex", "globeLamp", hdr, blend: .add))
+                e.setVertexBytes(view.rows, length: view.rows.count * 16, index: 0)
+                e.setVertexBytes(&u, length: u.count * 16, index: 1)
+                e.setVertexBuffer(buffer, offset: from * 32, index: 2)
+                e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
+            }
+            plate(room.wall, 2, .none)
+            lamps(0, room.count.wall)
+            plate(room.mid, 3, .cover)
+            lamps(room.count.wall, room.count.mid)
+            e.endEncoding()
+        } else if !roomDrawn {
             full("globeRoom", to: targets.room, from: [design.background]) { e in
                 e.setFragmentBytes(view.rows, length: view.rows.count * 16, index: 0)
                 e.setFragmentBytes(design.lights, length: design.lights.count * 16, index: 1)
@@ -348,6 +374,8 @@ final class GlobeScene {
         var rows: [SIMD4<Float>] = []
         var layers: [MTLTexture], glows: [MTLTexture]
         private let vp: simd_float4x4, cam: SIMD3<Float>, ball: SIMD3<Float>, frame: Float, aspect: Float
+        /// The eye's height above the table, in ball radii.
+        var eye: Float { cam.y }
 
         init(_ scene: GlobeScene, _ targets: Targets, _ inside: GlobeInside, _ seen: Double) {
             let info = scene.design.info, motion = scene.motion, blank = scene.kit.blank
@@ -380,7 +408,7 @@ final class GlobeScene {
                      SIMD4(key, Float(max(motion.pos.y, 0))), D.v(info.keyCol, whirl), SIMD4(w, h, far, 0.012), D.v(info.glitter, Float(turn.mist))]
             let cards = inside.layers.prefix(5), lamps = scene.kit.trees.lamps
             rows += [SIMD4(info.mix[0], info.mix[1], Float(cards.count), Float(scene.design.lights.count / 2)),
-                     SIMD4(info.exposure, info.bloom / Float(targets.bloom.count), 0.42, 0.012), SIMD4(info.lights.bokehR, 0, 0, 0)]
+                     SIMD4(info.exposure, info.bloom / Float(targets.bloom.count), 0, 0.004), SIMD4(info.lights.bokehR, 0, 0, 0)]
             let empty = 5 - cards.count
             rows += cards.map { SIMD4($0.z, $0.thick, $0.card ? 1 : 0, $0.photo ? Float(seen) : 1) } + Array(repeating: .zero, count: empty)
             rows += cards.map(\.rect) + Array(repeating: SIMD4(0, 0, 1, 1), count: empty)

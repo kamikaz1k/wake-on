@@ -37,7 +37,8 @@ enum StoryTrim {
             guard let texture = GlobeInside.texture(device, try file.data(name), w, h, format, bytes: bytes) else { throw GlobeFile.Failure.damaged(name) }
             return texture
         }
-        return ["garland": try photo("garland", alpha: "garlandAlpha"), "garland-lights": try photo("garlandLights"),
+        return ["garland": try photo("garland", alpha: "garlandAlpha"), "garland-lights": try photo("garlandLights"), "garland-rim": try photo("garlandRim"),
+                "garland-far": try photo("garlandFar", alpha: "garlandFarAlpha"), "garland-far-lights": try photo("garlandFarLights"),
                 "scene": try photo("scene"), "scene-lights": try photo("sceneLights"), "scene-star": try photo("sceneStar"),
                 "crystal": try table("crystal", .rgba8Unorm, bytes: 4), "ornament": try photo("ornament", alpha: "ornamentAlpha"),
                 "rooms": try table("rooms", .rgba8Unorm, bytes: 4)]
@@ -45,14 +46,16 @@ enum StoryTrim {
 }
 
 extension GlobeStyle {
-    /// How the room's light falls on the garland: its colour, how much shadow the wall shows
-    /// behind it, and how strong the fairy lights look in it.
-    var trim: (light: SIMD3<Float>, shadow: Double, lamps: Double) {
+    /// How the room's light falls on the garland: the colour of the lamp in front, the colour of
+    /// the room's own light, which comes from behind and catches the needles round its edge, and
+    /// how strong the fairy lights look in it. The garland hangs across the room, well clear of
+    /// the far wall, so it throws no shadow there.
+    var trim: (light: SIMD3<Float>, rim: SIMD3<Float>, lamps: Double) {
         switch self {
-        case .ormolu: (SIMD3(1.00, 0.92, 0.80), 0.34, 1)
-        case .hearth: (SIMD3(0.98, 0.84, 0.68), 0.34, 1)
-        case .palace: (SIMD3(0.74, 0.84, 1.00), 0.30, 1)
-        case .delft: (SIMD3(1.10, 1.10, 1.07), 0.30, 0.6)
+        case .ormolu: (SIMD3(0.98, 0.90, 0.78), SIMD3(0.50, 0.36, 0.22), 1)
+        case .hearth: (SIMD3(0.96, 0.82, 0.66), SIMD3(0.48, 0.30, 0.15), 1)
+        case .palace: (SIMD3(0.74, 0.84, 1.00), SIMD3(0.32, 0.42, 0.62), 1)
+        case .delft: (SIMD3(1.06, 1.06, 1.03), SIMD3(0.75, 0.75, 0.72), 0.6)
         case .classic: Self.night
         }
     }
@@ -66,7 +69,7 @@ extension GlobeStyle {
         }
     }
     /// Out of doors at dusk, which is also where the tree stands.
-    static let night = (light: SIMD3<Float>(0.60, 0.72, 0.98), shadow: 0.0, lamps: 1.15)
+    static let night = (light: SIMD3<Float>(0.60, 0.72, 0.98), rim: SIMD3<Float>(0.30, 0.42, 0.75), lamps: 1.15)
     /// Which of the rooms in the "rooms" picture lights the crystal. As `ROOMS` in scripts/trim/crystal.js.
     var room: Double { Double([GlobeStyle.ormolu, .hearth, .palace, .delft, .classic].firstIndex(of: self) ?? 0) }
     /// Caps and wire: gold in the warm rooms, silver in the cool ones.

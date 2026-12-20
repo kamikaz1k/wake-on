@@ -86,12 +86,11 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    (`StoryOrnamentsView`). Mixed is offered for a month or the book. The choice is kept by
    photo (`StoryWords.ornaments`, `allOrnaments`), so it goes with the photo to the cover and the tree.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
-   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (1.8 MB), and loaded by
+   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (2.0 MB), and loaded by
    `StoryTrim`. The same ones are used in every style, Winter Hills included.
    - *Garland and tree* are modelled needle by needle and path-traced in Blender (through Baku).
      Their fairy lights are separate pictures, every third bulb in its own colour channel, added
-     on top: that's how they twinkle, and how the tree lights from the bottom up, with the glow on
-     the snow following. The tree's page is one picture of the whole place (fir, snow, far wood,
+     on top: that's how the tree lights from the bottom up, with the glow on the snow following. The tree's page is one picture of the whole place (fir, snow, far wood,
      dusk), the same after every style: a room fades into it, Winter Hills slides to it. Ornaments
      hang from ends of boughs the script found (`StoryStage.treeHooks`).
    - *Ornaments* come in five designs (`ornaments.js`; which one a photo hangs in is
@@ -120,8 +119,38 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
      and can't be tapped. The tree's star is a fifth design, lit warm.
    - *Each room's light* is a small picture of every direction (`ROOMS` in `crystal.js`: colours,
      a window, lamps). Crystal mirrors and bends it, so it sparkles as it turns and belongs to the
-     room; the garland takes the room's colour (`GlobeStyle.trim`) and throws a shadow on the wall.
+     room; the garland takes the room's colour (`GlobeStyle.trim`).
      The garland's picture is lit the same in every tile, so it repeats without a seam.
+   **One camera (built):** the page is a photograph taken 1.42 m from the garland with a 140 mm
+   lens at about f/4.8, the screen 0.36 m wide where the garland hangs (`StoryLens`; `LENS` in
+   `scripts/trim/room.js`). Everything follows from how far a thing is: its size, how far out of
+   focus it is, how fast it passes when the page turns, how near the eye's level it hangs.
+   - *The room* (`room.js`, `rooms.js` → `Resources/Globes/plates.globe`, 0.65 MB, `GlobeRoom`):
+     one modelled room, 8.5 m deep, dressed per style (Gilt, Fireside, Palace, Porcelain; Winter
+     Hills keeps its drawn sky): bookcase, window with a string of lights, fireplace with a
+     mirror and candles, door, and nearer by a lit tree, an armchair with a lamp, a side table.
+     It's path-traced through the book's lens, so it's truly out of focus, as two flat pictures:
+     the far wall, and the nearer things with their cover. A page is 0.41 m of walking, so the
+     two pass at different speeds behind the globe. The picture leaves the small lamps out: the
+     app draws each of the ~300 as a disc of added light (`globeLamp`), its size from its own
+     distance (from 0.030 to 0.044 of the screen's width; a test keeps the largest under 1.9 times the smallest),
+     its brightness and colour its own, cut to a lens shape toward the screen's edge, brighter at
+     its rim, a few with a bite out. They cluster on the things that carry them. Nothing twinkles.
+     The globe's glass still mirrors the old `rooms` table, not this room.
+   - *The garland* is lit by a lamp in front, and apart from that picture there's one of the
+     room's light from behind catching the needles round its edge, which the shader adds in the
+     room's colour (`trim.rim`): the outline melts into the light behind instead of being cut out.
+     It hangs across the room and throws no shadow on a wall. A second strand hangs 1.3 times as
+     far (`StoryStage.far`): the same picture out of focus by as much as that distance asks
+     (`lens()` in `pack.js`), smaller, nearer the eye's level, passing slower. The ornaments
+     behind hang from it. The fairy lights are steady.
+   - *The film over it all*: the corners fall off and a fine grain lies over globe, garland and
+     ornaments alike (`.grade`, the last sprite; `StoryStage.vignette`, `grain`). The grain keeps
+     still, as changing grain would be a flicker on things that hang still.
+   - *The table*: the oak's boards run away from the reader (across, their grain closed up into
+     streaks), and a lifted globe's shadow goes soft with height.
+   - *The tree's page*: its far lights are on two strung firs and a lane of lamps, not scattered,
+     and the snow falling in front is at its own distances through the same lens.
 4. **Words (built).** Every line can be edited; until then it uses `StoryWords.lines`, which claim
    nothing about what happened. "Help Me Write" turns typed notes into a line with Apple's model on
    the phone (`StoryWriter`); it's plain, and sometimes mixes up who did what.
