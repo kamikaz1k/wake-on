@@ -224,6 +224,32 @@ final class StoryRenderer {
         pictures[key] = Picture(texture: texture, since: still ? -.infinity : CACurrentMediaTime())
     }
 
+    /// A large picture, made ready off the main thread; nothing if it's there or on its way.
+    func load(_ key: String, _ make: @escaping @Sendable () -> CGImage?) async {
+        guard pictures[key] == nil, !arriving.contains(key) else { return }
+        arriving.insert(key)
+        let device = device, format = Self.format
+        let texture = await Task.detached(priority: .userInitiated) { () -> MTLTexture? in
+            guard let image = make(), let canvas = StoryArt.canvas(image.width, image.height) else { return nil }
+            canvas.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: image.width, height: image.height, mipmapped: true)
+            d.usage = .shaderRead
+            guard let data = canvas.data, let texture = device.makeTexture(descriptor: d) else { return nil }
+            texture.replace(region: MTLRegionMake2D(0, 0, image.width, image.height), mipmapLevel: 0, withBytes: data, bytesPerRow: image.width * 4)
+            return texture
+        }.value
+        // Dropped while it was being made: it's no longer wanted.
+        guard arriving.remove(key) != nil, let texture else { return }
+        if let buffer = queue.makeCommandBuffer(), let blit = buffer.makeBlitCommandEncoder() {
+            blit.generateMipmaps(for: texture)
+            blit.endEncoding()
+            buffer.commit()
+        }
+        pictures[key] = Picture(texture: texture, since: CACurrentMediaTime())
+    }
+    private var arriving: Set<String> = []
+    func drop(_ key: String) { pictures[key] = nil; arriving.remove(key) }
+
     /// Makes everything the book needs that isn't there yet: what the page in view shows, then the
     /// globes, then the rest. `progress`: 0…1.
     func prepare(_ book: StoryBook, page: Int = 0, progress: (Double) -> Void = { _ in }) async {

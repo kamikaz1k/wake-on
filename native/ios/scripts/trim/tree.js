@@ -1,12 +1,32 @@
-/* The book's last page: a fir in the snow at dusk, with a crystal star, for trim.sh. Metres.
-   params: out (folder), samples, percentage, passes (some of base, a, b, c, star; all if left out).
+/* The book's last page: a tree in the snow at dusk, with a crystal star, for trim.sh. Metres.
+   params: out (folder), look (one of LOOKS; nordmann if left out), samples, percentage, passes
+   (some of base, a, b, c, star, detail; all but detail if left out), lights (the percentage for
+   a, b and c, when a look is only being tried: the app's own want them as large as the picture). `detail` renders
+   tree-detail.png: the tree alone, `DETAIL` of the picture, at 3840 across, for zooming in.
    Renders tree-base.png (moonlight; bulbs and star dark), tree-light-a/b/c.png (every third bulb
    alone, with what it lights), tree-star.png (the star alone), and writes tree.json: where the
    star and the hooks for ornaments are on the page. */
 import bpy from 'bpy';
 import { world_to_camera_view } from 'bpy_extras.object_utils';
 import { Vector } from 'mathutils';
-import { rng, add, sub, mul, norm, cross, turn, dot, Shape, material, needles, ramp, greens, wood, bulb, place, cycles, fir } from './fir.js';
+import { rng, add, sub, mul, norm, cross, turn, dot, Shape, material, wood, bulb, place, cycles } from './fir.js';
+import { Plant, SPECIES, foliage, twigs, buds, snow as snowy, conifer, pads } from './conifer.js';
+
+/* The trees to choose from (see `conifer` for what the numbers shape), and the evening each stands in. */
+const LOOKS = {
+  // A Caucasian fir as it's grown for Christmas: full, glossy, its tiers just showing.
+  nordmann: { species: 'nordmann', whorls: 11, wide: 0.34, per: 8, between: 7, year: 0.075, rise: [-0.10, 0.80], tip: 0.9, hang: 0.05, bare: 0.20, taper: 1.0, frost: 0.12, pads: 0,
+              moon: 0.75, fill: 5600, sky: 0.55 },
+  // A noble fir: open, in clear tiers you can see between to the trunk, blue-grey, a dusting of snow, a harder moon.
+  noble: { species: 'noble', whorls: 8, wide: 0.33, per: 7, between: 1, year: 0.085, rise: [-0.04, 0.65], tip: 0.5, hang: 0.0, bare: 0.28, taper: 0.9, frost: 0.45, pads: 0.12,
+           moon: 1.5, fill: 4200, sky: 0.45 },
+  // A spruce after snowfall: its boughs sweep down and up again, the twigs hang, snow lies on every one.
+  spruce: { species: 'spruce', whorls: 12, wide: 0.33, per: 8, between: 8, year: 0.06, rise: [-0.32, 0.65], tip: 1.3, hang: 0.25, bare: 0.12, taper: 0.9, frost: 0.85, pads: 0.5,
+            moon: 0.9, fill: 6400, sky: 0.75 },
+};
+const look = LOOKS[params.look || 'nordmann'], sp = SPECIES[look.species];
+/* The part of the picture the tree is in, for `detail`: left, top, right, bottom, in screen widths from its middle. */
+const DETAIL = [-0.48, -0.70, 0.48, 0.58];
 
 const wide = 1.2, tall = 2.17;            // the picture, in screen widths
 const W = 1440, H = Math.round(W * tall / wide / 2) * 2, R = rng(11), height = 2.0;
@@ -15,19 +35,19 @@ const scene = cycles(W, H, params.samples || 160);
 scene.render.film_transparent = false;
 scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Medium High Contrast';
 
-const green = needles(0.62, 9), bark = wood();
-ramp(green, greens);
-const o = { density: 850, flat: 0.55, needle: 0.022, width: 0.0019, stem: 0.002, every: 0.022 };
+const green = foliage(sp, 'Needles', look.frost, 9), bark = twigs(sp), bud = buds(sp), trunk = wood();
+// A small sprig each, pointing along x: a leader and its two side shoots. The tree is thousands of them, overlapping.
 const sprays = [];
-for (let i = 0; i < 4; i++) { const s = new Shape(); s.spray(rng(40 + i), 0.19 + 0.02 * i, o); const ob = await s.upload('Spray' + i, [green, bark]); ob.hide_render = true; sprays.push(ob.data); }
+for (let i = 0; i < 7; i++) { const s = new Plant(); s.sprig(rng(40 + i), [0, 0, 0], [1, 0, 0], [0, 0, 1], 0.17, sp, 1, [0, 0, -1]); const ob = await s.upload('Spray' + i, [green, bark, bud]); ob.hide_render = true; sprays.push(ob.data); }
+if (look.pads) look.pads = { share: look.pads, meshes: await pads(R, snowy('Lying')) };
 
-const { timber, tips, stations, count: n } = fir(R, sprays, height);
-await timber.upload('Timber', [bark]);
+const { timber, tips, stations, count: n } = conifer(R, sprays, look, height);
+await timber.upload('Timber', [trunk]);
 
 /* Bulbs at the ends of sprays, mostly on the side we see. */
 const lit = ['A', 'B', 'C'].map(g => bulb('Bulb' + g, 0)), bulbs = [];
 for (const s of stations) {
-  if (R() > (s.out[1] < 0.2 ? 0.20 : 0.07)) continue;
+  if (R() > (s.out[1] < 0.2 ? 0.20 : 0.07) * Math.min(1, 1500 / stations.length)) continue;
   if (bulbs.some(b => Math.hypot(b[0] - s.P[0], b[1] - s.P[1], b[2] - s.P[2]) < 0.09)) continue;
   bulbs.push(add(s.P, add(mul(s.out, 0.02), [0, 0, 0.012])));
 }
@@ -97,10 +117,10 @@ wn.links.new(tc.outputs.get('Generated'), sep.inputs.get('Vector')); wn.links.ne
 const stops = [[0.0, [0.05, 0.09, 0.20]], [0.50, [0.10, 0.17, 0.36]], [0.56, [0.045, 0.085, 0.23]], [1.0, [0.004, 0.008, 0.035]]];
 while (cr.color_ramp.elements.length < stops.length) cr.color_ramp.elements.new(0.5);
 stops.forEach(([p, c], i) => { cr.color_ramp.elements[i].position = p; cr.color_ramp.elements[i].color = [...c, 1]; });
-sky.inputs.get('Strength').default_value = 0.55;
-const moon = bpy.data.lights.new('Moon', 'SUN'); moon.energy = 0.75; moon.color = [0.62, 0.76, 1]; moon.angle = 0.06;
+sky.inputs.get('Strength').default_value = look.sky;
+const moon = bpy.data.lights.new('Moon', 'SUN'); moon.energy = look.moon; moon.color = [0.62, 0.76, 1]; moon.angle = 0.06;
 const moonAt = bpy.data.objects.new('Moon', moon); scene.collection.objects.link(moonAt); moonAt.rotation_euler = [1.0, 0, 0.95];
-const fill = bpy.data.lights.new('Fill', 'SPOT'); fill.energy = 5600; fill.spot_size = 0.30; fill.spot_blend = 0.7; fill.shadow_soft_size = 0.6; fill.color = [0.7, 0.82, 1];
+const fill = bpy.data.lights.new('Fill', 'SPOT'); fill.energy = look.fill; fill.spot_size = 0.30; fill.spot_blend = 0.7; fill.shadow_soft_size = 0.6; fill.color = [0.7, 0.82, 1];
 const fillAt = bpy.data.objects.new('Fill', fill); scene.collection.objects.link(fillAt); fillAt.location = [-3.5, -8, 4.2]; fillAt.rotation_euler = Vector([0, 0, 1.15]).sub(fillAt.location).to_track_quat('-Z', 'Y').to_euler();
 
 /* The camera: the trunk's foot and the star's place fall where StoryStage hangs things. */
@@ -109,7 +129,8 @@ scene.collection.objects.link(eye); scene.camera = eye;
 eye.location = [0, -9, 1.1];
 cam.sensor_fit = 'VERTICAL'; cam.sensor_height = 36; cam.lens = 82; cam.clip_end = 300;
 eye.rotation_euler = Vector([0, 0, 0.92]).sub(eye.location).to_track_quat('-Z', 'Y').to_euler();
-cam.dof.use_dof = true; cam.dof.focus_distance = 9.0; cam.dof.aperture_fstop = 1.1;
+// Sharp where the ornaments hang, on the side towards us.
+cam.dof.use_dof = true; cam.dof.focus_distance = 8.6; cam.dof.aperture_fstop = 1.8;
 const see = P => { bpy.context.view_layer.update(); const v = world_to_camera_view(scene, eye, Vector(P)); return [(v.x - 0.5) * wide, (0.5 - v.y) * tall]; };
 const want = { foot: 0.50, top: -0.575 };
 const middle = () => (see([0, 0, 0])[1] + see([0, 0, height])[1]) / 2;
@@ -121,17 +142,29 @@ for (let i = 0; i < 6; i++) {
 
 /* Hooks: ends of boughs that face us, spread over the tree, the largest gaps first. */
 const front = tips.filter(t => t.out[1] < -0.15 && t.P[2] < height - 0.25).map(t => ({ at: see(t.P), P: t.P }));
+// And, where no bough ends, twigs on the side towards us.
+const shell = stations.filter(t => t.out[1] < -0.5 && t.P[1] < -0.45 * Math.hypot(t.P[0], t.P[1]) && Math.hypot(t.P[0], t.P[1]) > 0.2 && t.P[2] < height - 0.3).map(t => ({ at: see(t.P), P: t.P }));
 const hooks = [];
-for (const row of [0.32, 0.20, 0.06, -0.08, -0.22, -0.36]) {
-  const near = front.filter(f => Math.abs(f.at[1] - row) < 0.07).sort((a, b) => a.at[0] - b.at[0]);
-  for (const f of near) if (!hooks.some(h => Math.hypot(h.at[0] - f.at[0], h.at[1] - f.at[1]) < 0.15)) hooks.push(f);
+for (const apart of [0.15, 0.13]) for (const from of [front, shell]) for (const row of [0.32, 0.20, 0.06, -0.08, -0.22, -0.36]) {
+  const near = from.filter(f => Math.abs(f.at[1] - row) < 0.07).sort((a, b) => a.at[0] - b.at[0]);
+  for (const f of near) if (hooks.length < 18 && !hooks.some(h => Math.hypot(h.at[0] - f.at[0], h.at[1] - f.at[1]) < apart)) hooks.push(f);
 }
-const info = { wide, tall, star: see([0, 0, sz]), foot: see([0, 0, 0]), hooks: hooks.map(h => h.at.map(v => +v.toFixed(4))), bulbs: bulbs.length, sprays: n, lens: cam.lens };
-fs.write('tree.json', JSON.stringify(info));
+// From the bottom row up, as the first tree had them.
+hooks.sort((a, b) => Math.round((b.at[1] - a.at[1]) / 0.1) || a.at[0] - b.at[0]);
+const info = { look: params.look || 'nordmann', detail: DETAIL, wide, tall, star: see([0, 0, sz]), foot: see([0, 0, 0]), hooks: hooks.map(h => h.at.map(v => +v.toFixed(4))), bulbs: bulbs.length, sprays: n, lens: cam.lens };
+fs.write('looks/tree-' + info.look + '.json', JSON.stringify(info));
 
 await ba.session.save({ path: params.out + '/tree.blend' });
 const pct = params.percentage || 100, shots = {}, wanted = params.passes || ['base', 'a', 'b', 'c', 'star'];
 if (wanted.includes('base')) shots.base = (await ba.render.frame({ path: params.out + '/tree-base.png', percentage: pct })).stats;
+if (wanted.includes('detail')) {
+  // Only that part of the picture, as many times finer as makes it 3840 across.
+  const r = scene.render, across = (DETAIL[2] - DETAIL[0]) / wide, full = Math.round(3840 / across / 2) * 2;
+  r.resolution_x = full; r.resolution_y = Math.round(full * tall / wide / 2) * 2; r.use_border = true; r.use_crop_to_border = true;
+  r.border_min_x = (DETAIL[0] + wide / 2) / wide; r.border_max_x = (DETAIL[2] + wide / 2) / wide; r.border_min_y = 1 - (DETAIL[3] + tall / 2) / tall; r.border_max_y = 1 - (DETAIL[1] + tall / 2) / tall;
+  shots.detail = (await ba.render.frame({ path: params.out + '/tree-detail.png', percentage: pct })).stats;
+  r.use_border = false; r.use_crop_to_border = false; r.resolution_x = W; r.resolution_y = H;
+}
 moonAt.hide_render = true; fillAt.hide_render = true; sky.inputs.get('Strength').default_value = 0;
 for (const l of lanterns) l.hide_render = true;
 scene.view_settings.view_transform = 'Standard'; scene.view_settings.look = 'None';
@@ -139,7 +172,7 @@ const power = m => m.node_tree.nodes.get('Principled BSDF').inputs.get('Emission
 for (let g = 0; g < 3; g++) {
   if (!wanted.includes('abc'[g])) continue;
   lit.forEach((m, i) => { power(m).default_value = i === g ? 55 : 0; });
-  shots['abc'[g]] = (await ba.render.frame({ path: params.out + '/tree-light-' + 'abc'[g] + '.png', percentage: pct / 2 })).stats;
+  shots['abc'[g]] = (await ba.render.frame({ path: params.out + '/tree-light-' + 'abc'[g] + '.png', percentage: params.lights || pct })).stats;
 }
 lit.forEach(m => { power(m).default_value = 0; });
 crystal.node_tree.nodes.get('Emission').inputs.get('Strength').default_value = 5;

@@ -45,9 +45,12 @@ struct StoryBookView: View {
                 StoryMetalView(player: player, paused: scenePhase != .active || filming || editing || scrolling, calm: covering, still: reduceMotion)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 8)
-                        .onChanged { player.drag($0.translation.width / proxy.size.width) }
-                        .onEnded { player.release($0.predictedEndTranslation.width / proxy.size.width) })
+                        .onChanged { player.drag($0.translation.width / proxy.size.width, down: $0.translation.height / proxy.size.width) }
+                        .onEnded { player.release($0.predictedEndTranslation.width / proxy.size.width, speed: $0.velocity, in: proxy.size, still: reduceMotion) })
                     .simultaneousGesture(SpatialTapGesture().onEnded { tap($0.location, in: proxy.size) })
+                    // The tree's page can be looked at closer (StoryZoom).
+                    .simultaneousGesture(MagnifyGesture().onChanged { player.pinch($0.magnification, at: $0.startLocation, in: proxy.size) }.onEnded { _ in player.unpinch(still: reduceMotion) })
+                    .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { player.tapTwice($0.location, in: proxy.size, still: reduceMotion) })
                     // A long press doesn't say where; the touch under it does.
                     .simultaneousGesture(DragGesture(minimumDistance: 0).updating($touch) { value, touch, _ in touch = value.startLocation })
                     .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in if let touch { hold(touch, in: proxy.size) } })
@@ -58,6 +61,7 @@ struct StoryBookView: View {
             .accessibilityLabel(player.description)
             .accessibilityAdjustableAction { player.turn($0 == .increment ? 1 : -1) }
             .accessibilityAction(named: "Change the Ornaments") { choosing = true }
+            .accessibilityZoomAction { player.closer($0.direction == .zoomIn, still: reduceMotion) }
             .accessibilityIdentifier("story-book")
             .toolbar {
                 // On the snow, clear of the garland.
@@ -238,15 +242,45 @@ final class StoryPlayer {
         renderer?.shake()
     }
 
-    func drag(_ share: Double) {
+    // MARK: Looking closer at the tree
+
+    /// Only the tree's page zooms, and only once it has stopped there.
+    @ObservationIgnored private var zoom = StoryZoom()
+    /// A pinch has been part of the touch that's down: its drag turns no page.
+    @ObservationIgnored private var pinched = false
+    @ObservationIgnored private var dragging = false
+    private var zooms: Bool { atEnd && !hidden && abs(position - Double(page)) < 0.02 }
+    private func spot(_ point: CGPoint, in size: CGSize) -> SIMD2<Double> { SIMD2(point.x / size.width - 0.5, (point.y - size.height / 2) / size.width) }
+    func pinch(_ by: Double, at point: CGPoint, in size: CGSize) {
+        guard zooms, size.width > 0 else { return }
+        if grabbed != nil { position = Double(page); grabbed = nil }
+        pinched = true
+        zoom.pinch(by, about: spot(point, in: size), now: CACurrentMediaTime())
+    }
+    func unpinch(still: Bool) { zoom.release(now: CACurrentMediaTime(), still: still); if !dragging { pinched = false } }
+    func tapTwice(_ point: CGPoint, in size: CGSize, still: Bool) {
+        guard zooms, size.width > 0 else { return }
+        zoom.tapTwice(at: spot(point, in: size), now: CACurrentMediaTime(), still: still)
+    }
+    func closer(_ closer: Bool, still: Bool) {
+        guard zooms else { return }
+        zoom.nudge(closer: closer, now: CACurrentMediaTime(), still: still)
+    }
+
+    func drag(_ share: Double, down: Double = 0) {
         guard let book, !hidden else { return }
+        dragging = true
+        if zooms, zoom.zoomed || zoom.pinching { return zoom.pan(SIMD2(share, down), now: CACurrentMediaTime()) }
+        guard !pinched else { return }
         if grabbed == nil { grabbed = position }
         let wanted = (grabbed ?? 0) - share / StoryStage.spacing, end = Double(book.count - 1)
         // Gives a little past the ends.
         position = wanted < 0 ? wanted * 0.3 : wanted > end ? end + (wanted - end) * 0.3 : wanted
     }
 
-    func release(_ share: Double) {
+    func release(_ share: Double, speed: CGSize = .zero, in size: CGSize = CGSize(width: 1, height: 1), still: Bool = false) {
+        (pinched, dragging) = (false, false)
+        zoom.release(velocity: SIMD2(speed.width, speed.height) / max(size.width, 1), now: CACurrentMediaTime(), still: still)
         guard let book, let from = grabbed else { return }
         grabbed = nil
         let step = share < -0.3 ? 1.0 : share > 0.3 ? -1.0 : 0
@@ -299,8 +333,8 @@ final class StoryPlayer {
     /// The page in view, and which of its ornaments is there.
     func ornament(at point: CGPoint, in size: CGSize) -> (page: Int, ornament: Int)? {
         guard let book, size.width > 0, !hidden else { return nil }
-        let hit = StoryStage(book: book, height: size.height / size.width)
-            .ornament(at: (point.x / size.width - 0.5, (point.y - size.height / 2) / size.width), position: position)
+        let at = zoom.point(at: spot(point, in: size))
+        let hit = StoryStage(book: book, height: size.height / size.width).ornament(at: (at.x, at.y), position: position)
         VoiceSessionController.appLog(String(format: "story_tap page=%.2f x=%.2f y=%.2f ornament=%d", position, point.x / size.width, point.y / size.width, hit?.ornament ?? -1))
         return hit
     }
@@ -362,8 +396,13 @@ final class StoryPlayer {
         endSince = atEnd ? (endSince ?? now) : nil
         if grabbed != nil, dt > 0 { speed = min(max((position - before) / dt, -3), 3) }
         let stage = StoryStage(book: book, height: height, flight: still ? nil : flight)
-        let draws = stage.draws(at: position, t: still ? 0 : now.truncatingRemainder(dividingBy: 10_000), stir: still ? 0 : stir,
+        var draws = stage.draws(at: position, t: still ? 0 : now.truncatingRemainder(dividingBy: 10_000), stir: still ? 0 : stir,
                                 sinceEnd: still ? 100 : endSince.map { now - $0 } ?? 0) { renderer.shown($0, now: now) }
+        // Closer to the tree, if the reader has gone closer; back to the whole page on leaving it.
+        zoom.half = height / 2
+        if zooms { zoom.step(now) } else if zoom != StoryZoom(half: height / 2) { zoom.reset(); renderer.drop("scene-detail") }
+        if zoom.fine > 0, StoryTrim.fine, !renderer.has("scene-detail") { Task { await renderer.load("scene-detail") { StoryTrim.detail() } } }
+        draws = zoom.apply(draws, detail: StoryTrim.tree?.detail.map { SIMD4($0[0], $0[1], $0[2], $0[3]) }, shown: renderer.shown("scene-detail", now: now))
         var moment = stage.moment(at: position)
         let veil = StoryStage.ease(veil(now))
         if let mist = moment?.turn.mist { moment?.turn.mist = max(mist, veil) }
