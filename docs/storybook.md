@@ -54,7 +54,7 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    snow, and the globe's photo comes out and takes its place (`StoryStage.Flight`,
    `StoryWords.swap`); the globe shakes once that one is back on its thread.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
-   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (1.3 MB), and loaded by
+   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (1.8 MB), and loaded by
    `StoryTrim`. The same ones are used in every style, Winter Hills included.
    - *Garland and tree* are modelled needle by needle and path-traced in Blender (through Baku).
      Their fairy lights are separate pictures, every third bulb in its own colour channel, added
@@ -62,15 +62,21 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
      the snow following. The tree's page is one picture of the whole place (fir, snow, far wood,
      dusk), the same after every style: a room fades into it, Winter Hills slides to it. Ornaments
      hang from ends of boughs the script found (`StoryStage.treeHooks`).
-   - *Ornaments* are balls of thin blown glass (`ornament.js`): nearly invisible in the middle, a
-     bright rim, window reflections, a glass neck with a metal ring, and a small tag, gold or
-     silver with the style, on which the year is written when the page is drawn. A heap of cut
-     crystal chips lies in the bottom, a few cling to the glass round the rim. The photo stands
-     inside as a round print that melts into clear glass at its edge, undistorted, so faces read.
-     It's one path-traced picture with clear glass kept clear; the shader puts the photo behind
-     it and tints it with the room. Nothing in it changes from frame to frame except a slow turn
-     and, every 13 to 21 seconds for about a second, one glint; what it does is seeded by the
-     photo, not by where it hangs.
+   - *Ornaments* come in five designs (`ornaments.js`; which one a photo hangs in is
+     `book.design(photo)`): a ball of thin blown glass with a heap of cut crystal chips; a ball
+     of cut crystal with a flat window on the photo; blown glass with the photo as a gold-rimmed
+     medallion hanging inside; a flat frame set with a ring of stones; and a silvered ball with a
+     round window. Metal is gold or silver with the style. Each is path-traced twice with a
+     plain print where the photo goes, black and pale: the difference is the light that reaches
+     the print, so the shader adds the photo times that light to the black-print picture and
+     needs no mask. The atlas `ornament` has a row per design: with gold, with silver, and the
+     print's light (for cut crystal also the facets' normals). Two things are drawn live from the
+     `rooms` table so they change with the room and as the ornament turns: the silvered ball's
+     mirror (the bake leaves it out), and what cut crystal's facets mirror and let through, the
+     colours a little apart. There is no year tag. The thread ties on where each design's ring
+     is (`StoryStage.eye(_:)`). Nothing changes from frame to frame except a slow turn and, every
+     13 to 21 seconds for about a second, one glint; what it does is seeded by the photo, not by
+     where it hangs.
    - *Out of focus* (`blur`, 0 to 1, in the sprite's `clip.x`): the shader reads the ornament or
      snowflake at 19 places over a disc (0.12 of the radius across at 1), each from a coarser
      level of the picture, so the outline spreads and softens as through a lens. The year fades,
