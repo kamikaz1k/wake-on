@@ -251,7 +251,7 @@ final class StoryTrimTests: XCTestCase {
         XCTAssertEqual(StoryLens.spread(at: 1), 0, "the garland is in focus")
         XCTAssertEqual(StoryLens.spread(at: 1e9), StoryLens.aperture - StoryLens.sharp, accuracy: 1e-6, "endlessly far, the whole aperture")
         var before = 0.0
-        for d in stride(from: 1.05, to: 30, by: 0.05) { XCTAssertGreaterThan(StoryLens.spread(at: d), before); before = StoryLens.spread(at: d) }
+        for d in stride(from: 1.1, to: 30, by: 0.05) { XCTAssertGreaterThan(StoryLens.spread(at: d), before); before = StoryLens.spread(at: d) }
         XCTAssertEqual(StoryLens.spread(at: 2) / StoryLens.aperture, 0.5, accuracy: 0.05, "twice as far: half the aperture")
         // Hung level with the garland but further off, a thing is nearer the eye's own height.
         XCTAssertEqual(StoryLens.height(-1, at: 1), -1)

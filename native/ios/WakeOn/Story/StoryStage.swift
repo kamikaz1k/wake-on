@@ -37,7 +37,7 @@ enum StoryLens {
     /// hung level with each other close on this line the further off they are.
     static let horizon = -0.52
     /// Spread too small to see: within this, a thing is sharp.
-    static let sharp = 0.0017
+    static let sharp = 0.0022
 
     /// A thing of this size, as large as it looks from here.
     static func size(_ real: Double, at distance: Double) -> Double { real / distance }
@@ -132,7 +132,7 @@ struct StoryStage {
 
     /// How much darker the corners are, and how strong the grain is (of white). The grain keeps
     /// still: grain that changed every frame would be a flicker on everything that hangs still.
-    static let vignette = 0.42, grain = 0.014
+    static let vignette = 0.42, grain = 0.010
 
     /// The furthest the photo and its people turn from the reader, in radians.
     static let sway = 0.3
@@ -581,7 +581,7 @@ struct StoryStage {
             out.append(sprite(.lit, x, y, wide, depth / Self.far, alpha: shown("garland-far"), color: light, texture: "garland-far"))
             // Its bulbs are small discs. Steady: far off, a change in one would read as a flicker.
             out.append(sprite(.shine, x, y, wide, depth / Self.far, alpha: shown("garland-far-lights"), color: Self.rgb(0xFFB866), texture: "garland-far-lights",
-                              param: -2, extra: SIMD4(Float(lamps * 2.2), Float(lamps * 2.2), Float(lamps * 2.2), 0)))
+                              param: -2, extra: SIMD4(Float(lamps * 1.4), Float(lamps * 1.4), Float(lamps * 1.4), 0)))
         }
     }
 

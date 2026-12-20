@@ -67,7 +67,7 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    (`StoryOrnamentsView`). Mixed is offered for a month or the book. The choice is kept by
    photo (`StoryWords.ornaments`, `allOrnaments`), so it goes with the photo to the cover and the tree.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
-   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (1.8 MB), and loaded by
+   `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (2.0 MB), and loaded by
    `StoryTrim`. The same ones are used in every style, Winter Hills included.
    - *Garland and tree* are modelled needle by needle and path-traced in Blender (through Baku).
      Their fairy lights are separate pictures, every third bulb in its own colour channel, added
@@ -106,7 +106,7 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
    lens at about f/4.8, the screen 0.36 m wide where the garland hangs (`StoryLens`; `LENS` in
    `scripts/trim/room.js`). Everything follows from how far a thing is: its size, how far out of
    focus it is, how fast it passes when the page turns, how near the eye's level it hangs.
-   - *The room* (`room.js`, `rooms.js` → `Resources/Globes/plates.globe`, 0.4–1 MB, `GlobeRoom`):
+   - *The room* (`room.js`, `rooms.js` → `Resources/Globes/plates.globe`, 0.65 MB, `GlobeRoom`):
      one modelled room, 8.5 m deep, dressed per style (Gilt, Fireside, Palace, Porcelain; Winter
      Hills keeps its drawn sky): bookcase, window with a string of lights, fireplace with a
      mirror and candles, door, and nearer by a lit tree, an armchair with a lamp, a side table.
@@ -114,7 +114,7 @@ month. Built in steps; only Debug builds show it (Settings › Year Storybook) u
      the far wall, and the nearer things with their cover. A page is 0.41 m of walking, so the
      two pass at different speeds behind the globe. The picture leaves the small lamps out: the
      app draws each of the ~300 as a disc of added light (`globeLamp`), its size from its own
-     distance (from 0.031 to 0.039 of the screen's width, tested to stay within that little),
+     distance (from 0.030 to 0.044 of the screen's width; a test keeps the largest under 1.9 times the smallest),
      its brightness and colour its own, cut to a lens shape toward the screen's edge, brighter at
      its rim, a few with a bite out. They cluster on the things that carry them. Nothing twinkles.
      The globe's glass still mirrors the old `rooms` table, not this room.

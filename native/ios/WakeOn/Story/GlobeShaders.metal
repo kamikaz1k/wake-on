@@ -171,7 +171,7 @@ static float2 tangents(constant GlobeU &u, float2 uv) {
 fragment float4 globePlate(GlobeQuad in [[stage_in]], constant GlobeU &u [[buffer(0)]], constant GlobeRoomU &r [[buffer(1)]], constant float4 &plate [[buffer(2)]], texture2d<float> tex [[texture(0)]]) {
     float2 t = tangents(u, in.uv) + float2(r.lens.w - r.view.x, r.live.x - r.view.w) / plate.x;
     float4 c = tex.sample(flat1, float2((t.x - plate.y) / (plate.z - plate.y), (r.view.y - t.y) / (r.view.y - r.view.z)));
-    return float4(c.rgb * c.rgb * plate.w, c.a);
+    return float4(c.rgb * c.rgb * c.rgb * plate.w, c.a);   // stored as cube roots (rooms.js)
 }
 
 // A small lamp, out of focus: the disc the lens makes of a point, as large as its distance says

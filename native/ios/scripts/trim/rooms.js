@@ -103,11 +103,12 @@ function pack() {
     for (const [name, p, depth] of [['Wall', wall, plate.wall], ['Mid', mid, plate.mid]]) {
       const [t0, t1] = span(info, depth), x0 = Math.floor((t0 + plate.x) / (2 * plate.x) * p.w), x1 = Math.ceil((t1 + plate.x) / (2 * plate.x) * p.w), w = x1 - x0;
       let top = 0; for (let i = 0; i < p.w * p.h; i++) for (let c = 0; c < 3; c++) top = Math.max(top, p.data[i * 4 + c]);
-      const scale = Math.min(top, 16) * look.expose, rgb = Buffer.alloc(w * p.h * 3), alpha = Buffer.alloc(w * p.h);
+      // Stored as cube roots of at most 4: a dark wall keeps enough steps in eight bits, and what's brighter is white on screen anyway.
+      const scale = Math.min(top, 4) * look.expose, rgb = Buffer.alloc(w * p.h * 3), alpha = Buffer.alloc(w * p.h);
       for (let y = 0; y < p.h; y++) for (let x = 0; x < w; x++) { const i = (y * p.w + x0 + x) * 4, o = y * w + x;
-        for (let c = 0; c < 3; c++) rgb[o * 3 + c] = Math.round(255 * Math.sqrt(Math.min(1, Math.max(0, p.data[i + c] * look.expose / scale))));
+        for (let c = 0; c < 3; c++) rgb[o * 3 + c] = Math.round(255 * Math.cbrt(Math.min(1, Math.max(0, p.data[i + c] * look.expose / scale))));
         alpha[o] = Math.round(255 * Math.min(1, Math.max(0, p.data[i + 3]))); }
-      put(style + name, jpeg(rgb, w, p.h, 2), w, p.h);
+      put(style + name, jpeg(rgb, w, p.h, 1), w, p.h);
       if (name === 'Mid') put(style + 'MidAlpha', jpeg(alpha, w, p.h, 2, true), w, p.h);
       spans[name] = { from: -plate.x + 2 * plate.x * x0 / p.w, to: -plate.x + 2 * plate.x * x1 / p.w, scale };
     }

@@ -52,10 +52,10 @@ extension GlobeStyle {
     /// the far wall, so it throws no shadow there.
     var trim: (light: SIMD3<Float>, rim: SIMD3<Float>, lamps: Double) {
         switch self {
-        case .ormolu: (SIMD3(0.98, 0.90, 0.78), SIMD3(1.00, 0.70, 0.40), 1)
-        case .hearth: (SIMD3(0.96, 0.82, 0.66), SIMD3(1.00, 0.60, 0.28), 1)
-        case .palace: (SIMD3(0.74, 0.84, 1.00), SIMD3(0.50, 0.66, 1.00), 1)
-        case .delft: (SIMD3(1.06, 1.06, 1.03), SIMD3(1.20, 1.20, 1.16), 0.6)
+        case .ormolu: (SIMD3(0.98, 0.90, 0.78), SIMD3(0.50, 0.36, 0.22), 1)
+        case .hearth: (SIMD3(0.96, 0.82, 0.66), SIMD3(0.48, 0.30, 0.15), 1)
+        case .palace: (SIMD3(0.74, 0.84, 1.00), SIMD3(0.32, 0.42, 0.62), 1)
+        case .delft: (SIMD3(1.06, 1.06, 1.03), SIMD3(0.75, 0.75, 0.72), 0.6)
         case .classic: Self.night
         }
     }

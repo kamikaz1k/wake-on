@@ -15,7 +15,7 @@ const scene = cycles(W, H, params.samples || 160);
 scene.render.film_transparent = false;
 scene.view_settings.view_transform = 'AgX'; scene.view_settings.look = 'AgX - Medium High Contrast';
 
-const green = needles(0.5, 9), bark = wood();
+const green = needles(0.62, 9), bark = wood();
 ramp(green, greens);
 const o = { density: 850, flat: 0.55, needle: 0.022, width: 0.0019, stem: 0.002, every: 0.022 };
 const sprays = [];
@@ -49,7 +49,7 @@ await star.upload('Star', [crystal]);
 
 /* Snow: drifts, a mound under the tree, a slope behind. */
 const snow = new Shape(), gx = 220, gy = 320;
-const ground = (x, y) => 0.07 * Math.sin(x * 0.7 + 1) * Math.sin(y * 0.45 + 0.5) + 0.03 * Math.sin(x * 2.1 + y * 1.3) + 0.012 * Math.sin(x * 5.3 - y * 4.1) + 0.09 * Math.exp(-(x * x + y * y) / 0.36) + 0.012 * Math.max(0, y - 8) - 0.02;
+const ground = (x, y) => 0.07 * Math.sin(x * 0.7 + 1) * Math.sin(y * 0.45 + 0.5) + 0.03 * Math.sin(x * 2.1 + y * 1.3) + 0.012 * Math.sin(x * 5.3 - y * 4.1) + 0.09 * Math.exp(-(x * x + y * y) / 0.36) + 0.09 * Math.exp(-(x * x + y * y) / 0.10) + 0.012 * Math.max(0, y - 8) - 0.02;
 const gp = (i, j) => { const x = (-16 + 32 * i / gx) * (1 + 5 * Math.pow(j / gy, 2.4)), y = -10 + 260 * Math.pow(j / gy, 2.4); return [x, y, ground(x, y)]; };
 for (let j = 0; j <= gy; j++) for (let i = 0; i <= gx; i++) snow.p.push(...gp(i, j));
 for (let j = 0; j < gy; j++) for (let i = 0; i < gx; i++) { const a = j * (gx + 1) + i; snow.fv.push(a, a + 1, a + gx + 2, a + gx + 1); snow.fs.push(4); snow.mat.push(0); }
@@ -73,13 +73,20 @@ for (let i = 0; i < 70; i++) {
   ob.instance_type = 'COLLECTION'; ob.instance_collection = wood_;
   const k = 1.7 + 1.9 * R(); ob.location = [x, y, ground(x, y) - 0.3]; ob.scale = [k * (0.8 + 0.3 * R()), k, k]; ob.rotation_euler = [0, 0, R() * 6];
 }
-const glow = [[1, 0.62, 0.30], [1, 0.75, 0.45], [1, 0.45, 0.30], [0.55, 0.75, 1]].map((c, i) => material('Glow' + i, [['e', 'ShaderNodeEmission', {}, { Color: [...c, 1], Strength: 14 }], ['out', 'ShaderNodeOutputMaterial', {}, { Surface: 'e.Emission' }]]));
+// They belong to things: two firs strung with lights at the wood's edge, either side of ours,
+// and a lane of lamps going away behind. Warm, of several strengths, each its own distance off,
+// so the lens makes discs that differ a little in size and more in brightness.
+const glow = [[1, 0.60, 0.28, 30], [1, 0.72, 0.40, 55], [1, 0.66, 0.34, 95], [1, 0.40, 0.22, 45], [0.6, 0.78, 1, 40]].map((c, i) => material('Glow' + i, [['e', 'ShaderNodeEmission', {}, { Color: [c[0], c[1], c[2], 1], Strength: c[3] }], ['out', 'ShaderNodeOutputMaterial', {}, { Surface: 'e.Emission' }]]));
 const lanterns = [];
-for (let i = 0; i < 44; i++) {
-  const y = 34 + 20 * R(), x = (R() * 2 - 1) * (1.5 + y * 0.12), z = ground(x, y) + 0.5 + 4.5 * R() * R();
-  bpy.ops.mesh.primitive_ico_sphere_add({ radius: 0.05 + 0.07 * R(), subdivisions: 1, location: [x, y, z] });
-  const b = bpy.context.active_object; b.name = 'Lantern' + i; b.data.materials.append(glow[i % 7 === 0 ? 3 : i % 3]); lanterns.push(b);
+const lantern = (x, y, z, kind) => {
+  bpy.ops.mesh.primitive_ico_sphere_add({ radius: 0.035 + 0.02 * R(), subdivisions: 1, location: [x, y, z] });
+  const b = bpy.context.active_object; b.name = 'Lantern' + lanterns.length; b.data.materials.append(glow[kind]); lanterns.push(b);
+};
+for (const [cx, cy, tall, count] of [[-4.3, 27, 3.6, 22], [4.6, 34, 4.4, 24], [-6.6, 52, 5.5, 14]]) {
+  for (let i = 0; i < count; i++) { const u = (i + R()) / count, a = i * 2.4 + R(), r = 0.32 * tall * (1 - u) + 0.05;
+    lantern(cx + r * Math.cos(a), cy + r * Math.sin(a), ground(cx, cy) + 0.3 + tall * u, R() < 0.12 ? 3 : Math.floor(R() * 3)); }
 }
+for (let i = 0; i < 7; i++) { const y = 40 + i * 9, x = 3.4 + (y - 40) * 0.07 + 0.3 * R(); lantern(x, y, ground(x, y) + 2.6, i % 4 === 3 ? 4 : 2); }
 
 /* Dusk: the last blue in the sky, a low moon from the left. */
 const world = bpy.data.worlds.new('Dusk'); scene.world = world; world.use_nodes = true;
@@ -93,7 +100,7 @@ stops.forEach(([p, c], i) => { cr.color_ramp.elements[i].position = p; cr.color_
 sky.inputs.get('Strength').default_value = 0.55;
 const moon = bpy.data.lights.new('Moon', 'SUN'); moon.energy = 0.75; moon.color = [0.62, 0.76, 1]; moon.angle = 0.06;
 const moonAt = bpy.data.objects.new('Moon', moon); scene.collection.objects.link(moonAt); moonAt.rotation_euler = [1.0, 0, 0.95];
-const fill = bpy.data.lights.new('Fill', 'SPOT'); fill.energy = 4200; fill.spot_size = 0.30; fill.spot_blend = 0.7; fill.shadow_soft_size = 0.6; fill.color = [0.7, 0.82, 1];
+const fill = bpy.data.lights.new('Fill', 'SPOT'); fill.energy = 5600; fill.spot_size = 0.30; fill.spot_blend = 0.7; fill.shadow_soft_size = 0.6; fill.color = [0.7, 0.82, 1];
 const fillAt = bpy.data.objects.new('Fill', fill); scene.collection.objects.link(fillAt); fillAt.location = [-3.5, -8, 4.2]; fillAt.rotation_euler = Vector([0, 0, 1.15]).sub(fillAt.location).to_track_quat('-Z', 'Y').to_euler();
 
 /* The camera: the trunk's foot and the star's place fall where StoryStage hangs things. */
