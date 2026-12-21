@@ -30,6 +30,10 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
   tapped is in the globe at once. *Ornaments*: this one, this page or all year; on the last page the
   tree's top as well. *Globe*: the five, and whether Live Photos move. *Words*: every line beside
   its photo.
+  Ornaments out of focus are lit once each into a picture and blurred from it (`StoryBokeh`), not
+  lit at all 64 points of the blur: the page's art went from 7.8 to 2.8 ms of GPU a frame, the whole
+  frame from 19.5 to 13 ms (iPhone 17 Pro). `-gpu-passes` logs what each pass costs (DEBUG builds),
+  `-gpu-split YES` splits the page's art by layer, `-gpu-skip a,b` leaves passes out.
   The scene keeps every frame while glass moves over it, even where the drawer then misses some:
   the globe comes first (the user's call). Drawn at half the rate, the drawer missed none.
   `story_slide` in the log counts the frames missed; `-story-slides` plays the drawer to measure it.

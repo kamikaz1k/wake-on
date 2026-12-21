@@ -222,6 +222,92 @@ static float3 brilliant(texture2d<float> rooms, float2 s, float n, float roll, f
     return mix(float3(0.62, 0.64, 0.67) * (1.12 - 0.4 * smoothstep(0.6, 1.0, r)), c, fine);
 }
 
+/// One ornament with a photo (`storyFragment` case 19), lit at `uv` (0…1 across its tile). `uv0`'s
+/// `fw`: how far a pixel goes, for its edges. Out of focus every point of it is lit like this and
+/// averaged; `storyBaubleSharp` lights them once into a picture, for the lens to average that instead.
+struct Bauble { float4 color, extra, look; float blur, row, turn, param; int design; float2 disc; float3 print; float lodTile, lodPhoto, fw; };
+static float4 baubleAt(Bauble b, float2 uv, texture2d<float> tex, texture2d<float> ornament, texture2d<float> rooms) {
+    constexpr sampler ps(filter::linear, mip_filter::linear, address::clamp_to_edge);
+    float blur = b.blur, row = b.row, turn = b.turn, param = b.param, lodTile = b.lodTile, lodPhoto = b.lodPhoto, fw = b.fw; int design = b.design;
+    float2 disc = b.disc, tile = float2(528, 672), sheet = float2(ornament.get_width(), ornament.get_height());
+    float3 print = b.print, light = b.color.rgb, warm = float3(1.0, 0.60, 0.26) * b.extra.w;
+    float2 q = float2((uv.x - 0.5) * 2.2, (uv.y - 0.607) * 2.8), in1 = clamp(uv, 0.004, 0.996);
+    float4 g = ornament.sample(ps, (in1 + float2(b.extra.z > 0.5 ? 0.0 : 1.0, design)) * tile / sheet, level(lodTile));
+    float4 l = ornament.sample(ps, (in1 + float2(2, design)) * tile / sheet, level(lodTile));
+    g.rgb *= light;
+    if (design == 0 || design == 2) {
+        // Clear glass mirrors the room faintly all over: in a pale room that's pale, not a grey veil.
+        float thin = 1 - smoothstep(0.45, 0.9, g.a);
+        g.rgb += light * b.extra.x * max(g.a - max(g.r, max(g.g, g.b)), 0.0) * thin;
+    } else if (design == 1) {
+        // Cut crystal: each facet mirrors its own piece of this room, and lets one through.
+        // Out of focus too: the baked facets alone go to flat white patches.
+        float on = smoothstep(0.03, 0.10, l.g + l.b), room = 1 - smoothstep(0.25, 0.5, l.r);   // not over the photo, and no glare on its window
+        g.rgb *= mix(0.2, mix(1.0, 0.7, on), room);
+        float2 n = l.gb * 2 - 1; float nz = sqrt(max(1 - dot(n, n), 0.0)), fresnel = 0.05 + 0.95 * pow(1 - nz, 5.0);
+        float3 mirrored = roomLight(rooms, turned(float3(2 * nz * n + 0.3 * float2(q.x, -q.y), 2 * nz * nz - 1), b.look.x, turn), row);
+        // What comes through is bent, and its colours part: it's that which makes cut glass flash.
+        float3 back = float3(-1.5 * n + 0.5 * float2(q.x, -q.y), -0.55), through;
+        for (int k = 0; k < 3; k++) through[k] = roomLight(rooms, turned(back + float3((k - 1) * 0.09 * n, 0), b.look.x, -1.2 * turn), row)[k];
+        g.rgb += on * b.color.a * min(fresnel * mirrored + 0.26 * through * through * room, 1.6);
+        g.rgb = min(g.rgb, g.a * 1.0);
+    } else if (design == 4) {
+        // Silvered glass: the ball is drawn here, a mirror of this room, old and a little spotted.
+        float r = length(q), ball = smoothstep(1.0, 1.0 - 2.8 * fw - 0.5 * disc.y * 2.8, r), nz = sqrt(max(1 - r * r, 0.0));
+        float3 mirrored = roomLight(rooms, turned(float3(2 * nz * float2(q.x, -q.y), 2 * nz * nz - 1), b.look.x, turn), row);
+        float spots = 0.3 * smoothstep(0.3, 0.8, noise(q * 2.6 + 11.3));
+        float3 silver = (0.16 * light + min(mirrored, 2.0) * float3(0.96, 0.95, 0.91) * (0.75 + 0.25 * nz)) * (1 - 0.55 * spots) * b.color.a;
+        silver += light * 0.35 * pow(saturate(1 - nz), 3.0);   // the rim catches the whole room
+        g += (1 - g.a) * float4(min(silver, 1.0), 1) * ball;
+    }
+    if (design == 3 && blur < 0.2) {   // well out of focus the baked ones make the better discs
+        // Its thirty-one stones, where scripts/trim/ornaments.js set them.
+        float each = 6.28319 / 31, round = atan2(-q.y, q.x) / each, n = rint(round), way = n * each;
+        float2 from = (float2(q.x, -q.y) - 0.872 * float2(cos(way), sin(way))) / 0.0875;
+        float soft = fw * 2.8 / 0.0875, edge = (1 - smoothstep(0.97 - max(soft, 0.04), 0.97, length(from))) * (1 - smoothstep(0.02, 0.2, blur));
+        if (edge > 0) g.rgb = mix(g.rgb, min(brilliant(rooms, from, n, b.look.x, turn, row, smoothstep(0.30, 0.10, soft) * 0.75 + 0.25) * (0.35 + 0.65 * light) * b.color.a, 1.0) * g.a, edge);
+    }
+    if (design == 3) g.rgb *= 1 - 0.6 * smoothstep(0.25, 0.5, l.r);   // the dome over the photo mirrors little
+    // Lit by the tree it hangs in: warm from below and behind.
+    g.rgb += warm * g.a * (0.10 + 0.30 * smoothstep(-0.6, 1.0, q.y));
+    // The photo, in the light that reaches the print through whatever is before it.
+    float3 picture = tex.sample(ps, (q - print.xy) / print.z * 0.5 + 0.5, level(lodPhoto)).rgb;
+    g.rgb += mix(float3(0.5), picture, param) * l.r * 1.25 * b.color.a * (1 + 0.2 * b.extra.w) * g.a;
+    return g;
+}
+
+/// What the lens needs of an ornament (case 19 and 23): `places` 1 for it in focus.
+static Bauble bauble(StoryVertex in, texture2d<float> tex, texture2d<float> ornament, float2 uv0, float fw, bool sharp) {
+    Bauble b;
+    b.color = in.color; b.extra = in.extra; b.look = in.look; b.blur = in.clip.x; b.row = in.clip.w; b.turn = in.extra.y; b.param = in.look.w;
+    b.design = int(in.clip.y + 0.5); b.disc = b.blur * lensReach / float2(2.2, 2.8); b.fw = fw;
+    int design = b.design;
+    b.print = design == 0 ? float3(0, -0.02, 0.66) : design == 1 ? float3(0, 0, 0.70) : design == 2 ? float3(0, 0.04, 0.62) : design == 3 ? float3(0, 0, 0.745) : float3(0, 0, 0.72);
+    float2 tile = float2(528, 672), photo = float2(tex.get_width(), tex.get_height()) * float2(1.1, 1.4) / b.print.z;
+    b.lodTile = levelOf(uv0 * tile); b.lodPhoto = levelOf(uv0 * photo);
+    if (!sharp && b.blur > 0.01) { b.lodTile = max(b.lodTile, lensLevel(b.disc.x * tile.x)); b.lodPhoto = max(b.lodPhoto, lensLevel(b.disc.x * photo.x)); }
+    return b;
+}
+
+/// An out-of-focus ornament lit sharp into its place in a picture of them (`place`: where, 0…1, y
+/// down), as light, for case 23 to blur.
+vertex StoryVertex storyAtlasVertex(uint v [[vertex_id]], uint i [[instance_id]], const device StorySprite *sprites [[buffer(0)]]) {
+    StorySprite s = sprites[i];
+    float2 corner = float2(v & 1 ? 1 : -1, v & 2 ? 1 : -1), at = s.place.xy + (corner * 0.5 + 0.5) * s.place.zw;
+    StoryVertex out;
+    out.position = float4(at.x * 2 - 1, 1 - at.y * 2, 0, 1);
+    out.at = corner; out.world = 0;
+    out.look = s.look; out.color = s.color; out.clip = s.clip; out.extra = s.extra; out.size = 0;
+    return out;
+}
+
+fragment float4 storyBaubleSharp(StoryVertex in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> ornament [[texture(2)]], texture2d<float> rooms [[texture(3)]]) {
+    // As light, for it to be averaged as such; `clip.z`: how far a pixel goes on the screen, for its edges.
+    float2 uv = in.at * 0.5 + 0.5;
+    Bauble b = bauble(in, tex, ornament, uv, in.clip.z, true);
+    return asLight(baubleAt(b, uv, tex, ornament, rooms), b.design == 1 ? 1 : 4);
+}
+
 fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex [[texture(0)]], texture2d<float> cut [[texture(1)]],
                               texture2d<float> ornament [[texture(2)]], texture2d<float> rooms [[texture(3)]], texture2d<float> rim [[texture(4)]]) {
     constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_zero);
@@ -326,71 +412,37 @@ fragment float4 storyFragment(StoryVertex in [[stage_in]], texture2d<float> tex 
         c = float4(in.color.rgb * on + pow(min(on, 1.0), 4.0) * 0.4, 0) * (1 - smoothstep(1 - in.extra.w, 1.0, abs(p.x))); break;
     }
     case 19: { // a photo in an ornament: one of five, baked with a plain print where the photo goes
-        constexpr sampler ps(filter::linear, mip_filter::linear, address::clamp_to_edge);
         // `ornament` holds them one under another: with gold, with silver, and the light on the
         // print (red; for cut crystal the facets' normals in green and blue). A tile is 2.2 by 2.8
         // of the ball's radius, and the sprite 1.2 of that, with room to spread out of focus
         // (`clip.x`: 0 sharp … 1). `clip.y`: which design. `clip.w`: the room, as a row of `rooms`.
-        float blur = in.clip.x, row = in.clip.w, turn = in.extra.y; int design = int(in.clip.y + 0.5), places = blur > 0.01 ? lensPlaces : 1;
         // It turns a little on its thread: a hair narrower, and what it mirrors goes round.
-        float2 uv0 = float2(p.x * 0.6 / cos(turn) + 0.5, p.y * 0.6 + 0.5), disc = blur * lensReach / float2(2.2, 2.8);
-        float2 tile = float2(528, 672), sheet = float2(ornament.get_width(), ornament.get_height());
-        // Where the print is, from the ball's middle in radii (y down), and its radius.
-        float3 print = design == 0 ? float3(0, -0.02, 0.66) : design == 1 ? float3(0, 0, 0.70) : design == 2 ? float3(0, 0.04, 0.62) : design == 3 ? float3(0, 0, 0.745) : float3(0, 0, 0.72);
-        float2 photo = float2(tex.get_width(), tex.get_height()) * float2(1.1, 1.4) / print.z;
-        float lodTile = levelOf(uv0 * tile), lodPhoto = levelOf(uv0 * photo);
-        if (places > 1) { lodTile = max(lodTile, lensLevel(disc.x * tile.x)); lodPhoto = max(lodPhoto, lensLevel(disc.x * photo.x)); }
-        float3 light = in.color.rgb, warm = float3(1.0, 0.60, 0.26) * in.extra.w;
+        float2 uv0 = float2(p.x * 0.6 / cos(in.extra.y) + 0.5, p.y * 0.6 + 0.5);
+        Bauble b = bauble(in, tex, ornament, uv0, fwidth(uv0.y), false);
+        int places = b.blur > 0.01 ? lensPlaces : 1;
         c = float4(0);
         for (int i = 0; i < places; i++) {
-            float2 uv = places > 1 ? uv0 + lensAt(i) * disc : uv0;
+            float2 uv = places > 1 ? uv0 + lensAt(i) * b.disc : uv0;
             if (any(uv < 0) || any(uv > 1)) continue;
-            float2 q = float2((uv.x - 0.5) * 2.2, (uv.y - 0.607) * 2.8), in1 = clamp(uv, 0.004, 0.996);
-            float4 g = ornament.sample(ps, (in1 + float2(in.extra.z > 0.5 ? 0.0 : 1.0, design)) * tile / sheet, level(lodTile));
-            float4 l = ornament.sample(ps, (in1 + float2(2, design)) * tile / sheet, level(lodTile));
-            g.rgb *= light;
-            if (design == 0 || design == 2) {
-                // Clear glass mirrors the room faintly all over: in a pale room that's pale, not a grey veil.
-                float thin = 1 - smoothstep(0.45, 0.9, g.a);
-                g.rgb += light * in.extra.x * max(g.a - max(g.r, max(g.g, g.b)), 0.0) * thin;
-            } else if (design == 1) {
-                // Cut crystal: each facet mirrors its own piece of this room, and lets one through.
-                // Out of focus too: the baked facets alone go to flat white patches.
-                float on = smoothstep(0.03, 0.10, l.g + l.b), room = 1 - smoothstep(0.25, 0.5, l.r);   // not over the photo, and no glare on its window
-                g.rgb *= mix(0.2, mix(1.0, 0.7, on), room);
-                float2 n = l.gb * 2 - 1; float nz = sqrt(max(1 - dot(n, n), 0.0)), fresnel = 0.05 + 0.95 * pow(1 - nz, 5.0);
-                float3 mirrored = roomLight(rooms, turned(float3(2 * nz * n + 0.3 * float2(q.x, -q.y), 2 * nz * nz - 1), in.look.x, turn), row);
-                // What comes through is bent, and its colours part: it's that which makes cut glass flash.
-                float3 back = float3(-1.5 * n + 0.5 * float2(q.x, -q.y), -0.55), through;
-                for (int k = 0; k < 3; k++) through[k] = roomLight(rooms, turned(back + float3((k - 1) * 0.09 * n, 0), in.look.x, -1.2 * turn), row)[k];
-                g.rgb += on * in.color.a * min(fresnel * mirrored + 0.26 * through * through * room, 1.6);
-                g.rgb = min(g.rgb, g.a * 1.0);
-            } else if (design == 4) {
-                // Silvered glass: the ball is drawn here, a mirror of this room, old and a little spotted.
-                float r = length(q), ball = smoothstep(1.0, 1.0 - 2.8 * fwidth(uv0.y) - 0.5 * disc.y * 2.8, r), nz = sqrt(max(1 - r * r, 0.0));
-                float3 mirrored = roomLight(rooms, turned(float3(2 * nz * float2(q.x, -q.y), 2 * nz * nz - 1), in.look.x, turn), row);
-                float spots = 0.3 * smoothstep(0.3, 0.8, noise(q * 2.6 + 11.3));
-                float3 silver = (0.16 * light + min(mirrored, 2.0) * float3(0.96, 0.95, 0.91) * (0.75 + 0.25 * nz)) * (1 - 0.55 * spots) * in.color.a;
-                silver += light * 0.35 * pow(saturate(1 - nz), 3.0);   // the rim catches the whole room
-                g += (1 - g.a) * float4(min(silver, 1.0), 1) * ball;
-            }
-            if (design == 3 && blur < 0.2) {   // well out of focus the baked ones make the better discs
-                // Its thirty-one stones, where scripts/trim/ornaments.js set them.
-                float each = 6.28319 / 31, round = atan2(-q.y, q.x) / each, n = rint(round), way = n * each;
-                float2 from = (float2(q.x, -q.y) - 0.872 * float2(cos(way), sin(way))) / 0.0875;
-                float soft = fwidth(uv0.y) * 2.8 / 0.0875, edge = (1 - smoothstep(0.97 - max(soft, 0.04), 0.97, length(from))) * (1 - smoothstep(0.02, 0.2, blur));
-                if (edge > 0) g.rgb = mix(g.rgb, min(brilliant(rooms, from, n, in.look.x, turn, row, smoothstep(0.30, 0.10, soft) * 0.75 + 0.25) * (0.35 + 0.65 * light) * in.color.a, 1.0) * g.a, edge);
-            }
-            if (design == 3) g.rgb *= 1 - 0.6 * smoothstep(0.25, 0.5, l.r);   // the dome over the photo mirrors little
-            // Lit by the tree it hangs in: warm from below and behind.
-            g.rgb += warm * g.a * (0.10 + 0.30 * smoothstep(-0.6, 1.0, q.y));
-            // The photo, in the light that reaches the print through whatever is before it.
-            float3 picture = tex.sample(ps, (q - print.xy) / print.z * 0.5 + 0.5, level(lodPhoto)).rgb;
-            g.rgb += mix(float3(0.5), picture, param) * l.r * 1.25 * in.color.a * (1 + 0.2 * in.extra.w) * g.a;
-            c += places > 1 ? asLight(g, design == 1 ? 1 : 4) : g;
+            float4 g = baubleAt(b, uv, tex, ornament, rooms);
+            c += places > 1 ? asLight(g, b.design == 1 ? 1 : 4) : g;
         }
         c /= float(places);
         if (places > 1) c = asStored(c);
+        break;
+    }
+    case 23: { // case 19 out of focus, from its light (`tex`) at `color` (x, y, width, height)
+        float turn = in.extra.y, blur = in.clip.x;
+        constexpr sampler flat(filter::linear, address::clamp_to_edge);
+        float2 uv0 = float2(p.x * 0.6 / cos(turn) + 0.5, p.y * 0.6 + 0.5), disc = blur * lensReach / float2(2.2, 2.8);
+        float2 size = float2(tex.get_width(), tex.get_height()), lo = in.color.xy + 0.5 / size, hi = in.color.xy + in.color.zw - 0.5 / size;
+        c = float4(0);
+        for (int i = 0; i < lensPlaces; i++) {
+            float2 uv = uv0 + lensAt(i) * disc;
+            if (any(uv < 0) || any(uv > 1)) continue;
+            c += tex.sample(flat, clamp(in.color.xy + uv * in.color.zw, lo, hi), level(0));
+        }
+        c = asStored(c / float(lensPlaces));
         break;
     }
     case 20: { // a snowflake of cut crystal, turning on its thread; `clip.x`: out of focus, as the ball

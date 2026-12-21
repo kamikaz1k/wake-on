@@ -2400,6 +2400,17 @@
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
+		<key>7060D4D9B3DE9BCAA82C874B</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/StoryBokeh.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
 		<key>7157DD341D0CEEE8A8D2A222</key>
 		<dict>
 			<key>fileRef</key>
@@ -2536,6 +2547,13 @@
 		<dict>
 			<key>fileRef</key>
 			<string>6E64417A3485ED191C390CF6</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
+		<key>784BEF83C2191B1D346B26FF</key>
+		<dict>
+			<key>fileRef</key>
+			<string>7060D4D9B3DE9BCAA82C874B</string>
 			<key>isa</key>
 			<string>PBXBuildFile</string>
 		</dict>
@@ -2705,6 +2723,17 @@
 			<string>38A007151ABE87CC01A5B6E9</string>
 			<key>productType</key>
 			<string>com.apple.product-type.application</string>
+		</dict>
+		<key>7D8D3A7DD0BBB553525CA224</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>sourcecode.swift</string>
+			<key>path</key>
+			<string>WakeOn/Story/GPUPasses.swift</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
 		</dict>
 		<key>7E62AF77FBD937977C52507A</key>
 		<dict>
@@ -3837,6 +3866,13 @@
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
 		</dict>
+		<key>B8443D2EA114EAA24C39E6CB</key>
+		<dict>
+			<key>fileRef</key>
+			<string>7D8D3A7DD0BBB553525CA224</string>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+		</dict>
 		<key>B84A6E53FE38816D2DF8A3CE</key>
 		<dict>
 			<key>isa</key>
@@ -3965,10 +4001,12 @@
 				<string>721F8C808C9C23F288872883</string>
 				<string>D1659F995F92D85D2ED65EAA</string>
 				<string>A735366E67E1349A675D19BE</string>
+				<string>B8443D2EA114EAA24C39E6CB</string>
 				<string>92B701D77B4F05929884ADCF</string>
 				<string>ACFA1B93EDAABA8A307BBF65</string>
 				<string>5DF772DD2722F2D8C0E8DA4D</string>
 				<string>50418EF1F73AEDA7A944BDAE</string>
+				<string>784BEF83C2191B1D346B26FF</string>
 				<string>9AD72DA4D325A14C30C9AD5B</string>
 				<string>2E0FAB8CB86ABE8CFC909B28</string>
 				<string>90637FB024A6868B13ADD719</string>
@@ -4654,10 +4692,12 @@
 				<string>575846E2B09043144E94BA3A</string>
 				<string>3C25795FAF8E71C5399FC534</string>
 				<string>44B03283B94CFD4EFE847D7E</string>
+				<string>7D8D3A7DD0BBB553525CA224</string>
 				<string>38A70B41DD622052C795873F</string>
 				<string>DA47337BA9B2401220652A5B</string>
 				<string>88976B865EA68C457AF4B6D3</string>
 				<string>E21B8F349648AC6D8628D9E3</string>
+				<string>7060D4D9B3DE9BCAA82C874B</string>
 				<string>5FA3C04CE2DBED04CBD3EB87</string>
 				<string>FB1C8A9CAA1879DACA64C843</string>
 				<string>243F3BB53E914D74F09F9ABA</string>

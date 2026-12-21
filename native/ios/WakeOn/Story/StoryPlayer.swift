@@ -313,7 +313,7 @@ final class StoryPlayer {
         let veil = StoryStage.ease(veil(now))
         if let mist = moment?.turn.mist { moment?.turn.mist = max(mist, veil) }
         if let clear = moment?.turn.clear { moment?.turn.clear = clear * (1 - veil) }
-        return renderer.encode(draws, to: pass, height: height, globe: moment.map { ($0, stage, still ? 0 : dt, now, nil) },
+        return renderer.encode(draws, to: pass, height: height, lens: true, globe: moment.map { ($0, stage, still ? 0 : dt, now, nil) },
                                storm: storm.map { ($0, stage.place(at: position), style, dt, still) })
     }
 }

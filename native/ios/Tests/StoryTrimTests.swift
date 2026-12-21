@@ -90,9 +90,9 @@ final class StoryTrimTests: XCTestCase {
 
     /// Draws a moment of the book; returns its pixels (blue, green, red, alpha) and width.
     private func draw(_ renderer: StoryRenderer, _ book: StoryBook, _ globe: GlobeScene?, at position: Double, t: Double = 43, sinceEnd: Double = -1,
-                      height: Double = StoryTrimTests.phone, flight: StoryStage.Flight? = nil, room: Bool = true, zoom: StoryZoom? = nil, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
+                      height: Double = StoryTrimTests.phone, flight: StoryStage.Flight? = nil, room: Bool = true, zoom: StoryZoom? = nil, lens: Bool = false, wide: Bool = false, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
         // Looked at closer, at a phone's size: what's finer is lost in a small picture.
-        let w = saving || zoom != nil ? 1320 : 330, h = Int((Double(w) * height).rounded())
+        let w = saving || zoom != nil || wide ? 1320 : 330, h = Int((Double(w) * height).rounded())
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: w, height: h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: d)), stage = StoryStage(book: book, height: height, flight: flight)
@@ -102,7 +102,7 @@ final class StoryTrimTests: XCTestCase {
         pass.colorAttachments[0].storeAction = .store
         var draws = stage.draws(at: position, t: t, stir: 0, sinceEnd: sinceEnd) { $0 == "globe" ? (room ? 1 : 0) : renderer.has($0) ? 1 : 0 }
         if let zoom { draws = zoom.apply(draws, detail: StoryTrim.tree?.detail.map { SIMD4($0[0], $0[1], $0[2], $0[3]) }, shown: renderer.has("scene-detail") ? 1 : 0) }
-        let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: height, globe: !room ? nil : stage.moment(at: position).map { ($0, stage, 1.0 / 30, 0, globe) }))
+        let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: height, lens: lens, globe: !room ? nil : stage.moment(at: position).map { ($0, stage, 1.0 / 30, 0, globe) }))
         commands.commit()
         commands.waitUntilCompleted()
         XCTAssertNil(commands.error)
@@ -127,6 +127,30 @@ final class StoryTrimTests: XCTestCase {
             }
         }
         return sum / max(n, 1)
+    }
+
+    /// Ornaments out of focus look the same lit once and blurred from that light (`StoryBokeh`) as
+    /// lit at every point of the blur. Neither is exact; they part only round the brightest spots.
+    func testBlurredOrnamentsLookTheSameTheQuickWay() async throws {
+        for design in OrnamentDesign.allCases {
+            let (renderer, book, globe) = try await ready(.ormolu, design: design)
+            for t in [43.0, 44.5] {
+                let draws = StoryStage(book: book, height: Self.phone).draws(at: 10, t: t, stir: 0, sinceEnd: -1) { _ in 1 }
+                XCTAssertTrue(draws.contains { $0.sprite.look.y == StorySprite.Kind.crystal.rawValue && $0.sprite.clip.x > 0.01 }, "\(design): something out of focus")
+                let slow = try draw(renderer, book, globe, at: 10, t: t, room: false, wide: true, keep: "lens-\(design)-\(t)-slow")
+                let quick = try draw(renderer, book, globe, at: 10, t: t, room: false, lens: true, wide: true, keep: "lens-\(design)-\(t)-quick")
+                var total = 0, off = 0
+                for i in stride(from: 0, to: slow.pixels.count, by: 4) {
+                    let d = (0..<3).map { abs(Int(slow.pixels[i + $0]) - Int(quick.pixels[i + $0])) }.max() ?? 0
+                    total += d
+                    if d > 12 { off += 1 }
+                }
+                let pixels = Double(slow.pixels.count / 4)
+                // 21 Dec 2026: at most 0.19 and 0.61%, jewelled.
+                XCTAssertLessThan(Double(total) / pixels, 0.3, "\(design) at \(t): on average")
+                XCTAssertLessThan(Double(off) / pixels, 0.01, "\(design) at \(t): pixels more than a little apart")
+            }
+        }
     }
 
     func testEveryStyleHasItsGarlandAndCrystal() async throws {

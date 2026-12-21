@@ -155,9 +155,12 @@ final class GlobeScene {
         let steps = dt > 0 ? min(max(Int((dt * 120).rounded()), 1), 8) : 0, from = self.turn ?? turn, seen = seen * turn.clear
         var view = View(self, targets, inside, seen)
         for i in 0..<steps {
+        #if DEBUG
+            if GPUPasses.skips("snowStep") { break }
+        #endif
             let part = Double(i + 1) / Double(steps)
             let fluid = motion.step(dt / Double(steps), GlobeTurn(yaw: from.yaw + (turn.yaw - from.yaw) * part, sway: from.sway + (turn.sway - from.sway) * part, mist: turn.mist))
-            if let encoder = commands.makeComputeCommandEncoder() {
+            if let encoder = Self.compute(commands, "snowStep") {
                 encoder.setComputePipelineState(kit.step)
                 encoder.setBytes(view.rows, length: view.rows.count * 16, index: 0)
                 encoder.setBytes(fluid, length: fluid.count * 16, index: 1)
@@ -171,12 +174,16 @@ final class GlobeScene {
         }
         if steps == 0 { motion.rest(turn) }
         self.turn = turn
+        #if DEBUG
+        if steps > 0, !GPUPasses.skips("settle") { settle(commands) }
+        #else
         if steps > 0 { settle(commands) }
+        #endif
         time += dt
         view = View(self, targets, inside, seen)
 
         let hdr = MTLPixelFormat.rgba16Float
-        func pass(_ texture: MTLTexture?, depth: MTLTexture? = nil, load: MTLLoadAction = .dontCare, clear: Double = 0, resolve: MTLTexture? = nil, keepDepth: Bool = false) -> MTLRenderCommandEncoder? {
+        func pass(_ texture: MTLTexture?, depth: MTLTexture? = nil, load: MTLLoadAction = .dontCare, clear: Double = 0, resolve: MTLTexture? = nil, keepDepth: Bool = false, _ name: String = "", line: Int = #line) -> MTLRenderCommandEncoder? {
             let d = MTLRenderPassDescriptor()
             if let texture {
                 d.colorAttachments[0].texture = texture
@@ -190,10 +197,13 @@ final class GlobeScene {
                 d.depthAttachment.loadAction = .clear
                 d.depthAttachment.storeAction = keepDepth ? .store : .dontCare
             }
+            #if DEBUG
+            GPUPasses.shared?.attach(d, name.isEmpty ? "L\(line)" : name)
+            #endif
             return commands.makeRenderCommandEncoder(descriptor: d)
         }
         func full(_ fragment: String, to texture: MTLTexture, from sources: [MTLTexture], blend: GlobeKit.Blend = .none, format: MTLPixelFormat = .rgba16Float, _ set: (MTLRenderCommandEncoder) -> Void = { _ in }) {
-            guard let e = pass(texture, load: blend == .none ? .dontCare : .load) else { return }
+            guard let e = pass(texture, load: blend == .none ? .dontCare : .load, fragment) else { return }
             e.setRenderPipelineState(kit.pipeline("globeQuad", fragment, format, blend: blend))
             e.setFragmentTextures(sources, range: 0..<sources.count)
             set(e)
@@ -202,7 +212,7 @@ final class GlobeScene {
         }
 
         // The key light's view, for the base's shadow.
-        if let e = pass(nil, depth: shadowDepth, keepDepth: true) {
+        if let e = pass(nil, depth: shadowDepth, keepDepth: true, "shadow") {
             e.setRenderPipelineState(kit.pipeline("globeShadowVertex", nil, .invalid, depth: true))
             e.setDepthStencilState(kit.solid)
             if !bare { base(e, view, GlobePass(mirror: 0, lod: 0), words, shade: false) }
@@ -210,7 +220,7 @@ final class GlobeScene {
         }
         // What the table mirrors.
         let shiny = design.info.table.spec > 0.01
-        if let e = pass(targets.mirror, depth: targets.mirrorDepth, load: .clear) {
+        if let e = pass(targets.mirror, depth: targets.mirrorDepth, load: .clear, "mirror") {
             if shiny, !bare {
                 e.setDepthStencilState(kit.solid)
                 e.setRenderPipelineState(kit.pipeline("globeBaseVertex", "globeBase", hdr, depth: true))
@@ -222,11 +232,11 @@ final class GlobeScene {
             }
             e.endEncoding()
         }
-        if shiny, let blit = commands.makeBlitCommandEncoder() {
+        if shiny, let blit = Self.blit(commands, "mirrorMips") {
             blit.generateMipmaps(for: targets.mirror)
             blit.endEncoding()
         }
-        if let room = design.plates, let e = pass(targets.room) {
+        if let room = design.plates, let e = pass(targets.room, "roomPlates") {
             // The far wall, its lamps, what stands before it, and those lamps: back to front.
             var u = room.uniforms(along: along, eye: GlobeRoom.table + view.eye * room.radius)
             func plate(_ texture: MTLTexture, _ row: Int, _ blend: GlobeKit.Blend) {
@@ -258,7 +268,7 @@ final class GlobeScene {
             }
             roomDrawn = true
         }
-        if let e = pass(targets.many, depth: targets.depth, resolve: targets.color) {
+        if let e = pass(targets.many, depth: targets.depth, resolve: targets.color, "main") {
             let n = quality.samples
             e.setDepthStencilState(kit.open)
             e.setRenderPipelineState(kit.pipeline("globeQuad", "globeCopy", hdr, depth: true, samples: n))
@@ -298,6 +308,20 @@ final class GlobeScene {
     }
 
     private struct GlobePass { var mirror: Float, lod: Float }
+
+    private static func compute(_ commands: MTLCommandBuffer, _ name: String) -> MTLComputeCommandEncoder? {
+        #if DEBUG
+        if let p = GPUPasses.shared { return p.compute(commands, name) }
+        #endif
+        return commands.makeComputeCommandEncoder()
+    }
+
+    private static func blit(_ commands: MTLCommandBuffer, _ name: String) -> MTLBlitCommandEncoder? {
+        #if DEBUG
+        if let p = GPUPasses.shared { return p.blit(commands, name) }
+        #endif
+        return commands.makeBlitCommandEncoder()
+    }
 
     private func base(_ e: MTLRenderCommandEncoder, _ view: View, _ pass: GlobePass, _ words: MTLTexture?, shade: Bool) {
         var pass = pass
@@ -352,6 +376,9 @@ final class GlobeScene {
             d.colorAttachments[0].texture = texture
             d.colorAttachments[0].loadAction = .clear
             d.colorAttachments[0].storeAction = .store
+            #if DEBUG
+            GPUPasses.shared?.attach(d, "settle")
+            #endif
             return commands.makeRenderCommandEncoder(descriptor: d)
         }
         if let e = pass(snow[0]) {

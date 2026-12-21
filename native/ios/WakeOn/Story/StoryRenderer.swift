@@ -29,6 +29,9 @@ final class StoryRenderer {
         color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         guard let pipeline = try? device.makeRenderPipelineState(descriptor: d) else { return nil }
         (self.device, self.queue, self.pipeline) = (device, queue, pipeline)
+        #if DEBUG
+        GPUPasses.shared?.setUp(device)
+        #endif
     }
 
     /// How much of a picture shows, fading in from when it was ready.
@@ -68,6 +71,7 @@ final class StoryRenderer {
     // MARK: The ornate globes
 
     private lazy var kit = GlobeKit(device: device)
+    private lazy var lenses = StoryBokeh(device: device)
     private var scene: GlobeScene?
     /// When the globe in use was ready, to fade it in.
     private var sceneSince = 0.0
@@ -344,10 +348,20 @@ final class StoryRenderer {
     }
 
     /// Nil when there's nothing to draw into.
-    func encode(_ draws: [StoryDraw], to pass: MTLRenderPassDescriptor, height: Double, globe: (moment: StoryStage.Moment, stage: StoryStage, dt: Double, now: Double, film: GlobeScene?)? = nil,
+    func encode(_ draws: [StoryDraw], to pass: MTLRenderPassDescriptor, height: Double, lens: Bool = false, globe: (moment: StoryStage.Moment, stage: StoryStage, dt: Double, now: Double, film: GlobeScene?)? = nil,
                 storm: (storm: StoryStorm, globe: (x: Double, y: Double, r: Double), style: GlobeStyle, dt: Double, still: Bool)? = nil) -> MTLCommandBuffer? {
-        let sprites = draws.map(\.sprite)
         guard let buffer = queue.makeCommandBuffer() else { return nil }
+        // Out-of-focus ornaments lit once each, for the live book; still pictures and films keep the
+        // longer way, the same to look at.
+        var draws = draws, atlas: MTLTexture?
+        #if DEBUG
+        let lens = lens && UserDefaults.standard.string(forKey: "story-lens") != "off"
+        #endif
+        if lens, let lenses, let blank, let target = pass.colorAttachments[0].texture {
+            (draws, atlas) = lenses.prepare(draws, width: target.width, picture: { [pictures, blank] in $0.flatMap { pictures[$0]?.texture } ?? blank },
+                                            ornament: pictures["ornament"]?.texture ?? blank, rooms: pictures["rooms"]?.texture ?? blank, into: buffer)
+        }
+        let sprites = draws.map(\.sprite)
         if let globe, let target = pass.colorAttachments[0].texture {
             self.globe(globe.moment, of: globe.stage, dt: globe.dt, now: globe.now, size: CGSize(width: target.width, height: target.height), film: globe.film, into: buffer)
         }
@@ -359,7 +373,10 @@ final class StoryRenderer {
                 Task { @MainActor in self?.stormCost.append(spent) }
             }
         }
-        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
+        #if DEBUG
+        if let p = GPUPasses.shared { p.attach(pass, GPUPasses.split ? draws.first.map { $0.texture ?? StorySprite.Kind(rawValue: $0.sprite.look.y).map { "\($0)" } ?? "?" } ?? "none" : "sprites"); p.finish(buffer) }
+        #endif
+        guard var encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         defer {
             if let storm { air?.draw(storm.storm, globe: storm.globe, style: storm.style, still: storm.still, pixels: pass.colorAttachments[0].texture?.width ?? 1, into: encoder) }
             encoder.endEncoding()
@@ -377,9 +394,23 @@ final class StoryRenderer {
         while start < draws.count {
             var end = start + 1
             while end < draws.count, draws[end].texture == draws[start].texture { end += 1 }
-            let texture = draws[start].texture.flatMap { pictures[$0]?.texture } ?? blank
+            let texture = draws[start].texture == StoryBokeh.key ? atlas ?? blank : draws[start].texture.flatMap { pictures[$0]?.texture } ?? blank
             encoder.setFragmentTexture(texture, index: 0)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: end - start, baseInstance: start)
+            #if DEBUG
+            // Each run its own pass, to be timed by itself.
+            if GPUPasses.split, end < draws.count, let next = pass.copy() as? MTLRenderPassDescriptor {
+                encoder.endEncoding()
+                next.colorAttachments[0].loadAction = .load
+                GPUPasses.shared?.attach(next, draws[end].texture ?? StorySprite.Kind(rawValue: draws[end].sprite.look.y).map { "\($0)" } ?? "?")
+                guard let more = buffer.makeRenderCommandEncoder(descriptor: next) else { return buffer }
+                encoder = more
+                encoder.setRenderPipelineState(pipeline)
+                encoder.setVertexBuffer(data, offset: 0, index: 0)
+                encoder.setVertexBytes(&h, length: 4, index: 1)
+                for (index, key) in ["crystal", "ornament", "rooms", "garland-rim"].enumerated() { encoder.setFragmentTexture(pictures[key]?.texture ?? blank, index: index + 1) }
+            }
+            #endif
             start = end
         }
         return buffer
