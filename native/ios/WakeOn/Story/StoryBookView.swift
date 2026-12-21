@@ -76,7 +76,12 @@ struct StoryBookView: View {
         .onAppear { player.watchForShakes(true) }
         .onDisappear { player.watchForShakes(false); gift.unwrap() }
         .onChange(of: player.page) { held = nil; if made { StoryTips.turn.invalidate(reason: .actionPerformed) } }
-        .onChange(of: tray) { if tray != .ornaments { held = nil } }
+        .onChange(of: tray) { before, after in
+            if after != .ornaments { held = nil }
+            player.glassMoves("\(before?.rawValue ?? "shut")->\(after?.rawValue ?? "shut")")
+        }
+        .onChange(of: tall) { if tray != nil { player.glassMoves(tall ? "taller" : "lower") } }
+        .onChange(of: writing?.page) { player.glassMoves("words") }
         .sensoryFeedback(.impact(weight: .medium), trigger: heldAt)
         .sensoryFeedback(.impact(weight: .light), trigger: player.page)
         .sensoryFeedback(.success, trigger: gift.film) { $1 != nil }
@@ -86,9 +91,21 @@ struct StoryBookView: View {
     #if DEBUG
     /// `-story-film`: make the video straight away. `-story-tray photos` (or another, or `write`):
     /// begin there. `-story-ornament`: with the page's first one held.
+    /// `-story-slides`: measure the drawer going in and out.
     private func launch() {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-story-film") { Task { try? await Task.sleep(for: .seconds(8)); send() } }
+        // Opens and shuts it a few times, to read `story_slide` in the log afterwards.
+        if args.contains("-story-slides") {
+            Task {
+                try? await Task.sleep(for: .seconds(9))
+                for next in [StoryDrawer.Tray.photos, nil, .ornaments, nil, .photos, .globe, .words, nil, .photos, nil, .photos, nil] {
+                    withAnimation(StoryDrawer.slide) { tray = next }
+                    try? await Task.sleep(for: .seconds(1.2))
+                }
+                VoiceSessionController.appLog("story_slides done")
+            }
+        }
         guard let i = args.firstIndex(of: "-story-tray"), i + 1 < args.count else { return }
         if args[i + 1] == "write" { return write(player.page, listed: false) }
         withAnimation(StoryDrawer.slide) { (tray, tall) = (StoryDrawer.Tray(rawValue: args[i + 1]), args.contains("-story-tall")) }
@@ -432,11 +449,14 @@ private struct StoryMetalView: UIViewRepresentable {
         init(_ player: StoryPlayer) { self.player = player }
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
         func draw(in view: MTKView) {
-            let size = view.drawableSize, calm = calm && !player.storming, rate = calm && player.scrolling ? 30 : 60
+            let now = CACurrentMediaTime()
+            guard !player.easing.skips(now) else { return }
+            // Still calm while the glass goes, for its half as many frames not to count as late ones.
+            let size = view.drawableSize, calm = (calm || player.easing.on(now)) && !player.storming, rate = calm && player.scrolling ? 30 : 60
             if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
             player.renderer?.calm = calm
             guard size.width > 0, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,
-                  let commands = player.draw(to: pass, now: CACurrentMediaTime(), height: size.height / size.width, still: still) else { return }
+                  let commands = player.draw(to: pass, now: now, height: size.height / size.width, still: still) else { return }
             commands.present(drawable)
             commands.commit()
         }

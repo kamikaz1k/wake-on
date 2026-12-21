@@ -30,6 +30,8 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
   tapped is in the globe at once. *Ornaments*: this one, this page or all year; on the last page the
   tree's top as well. *Globe*: the five, and whether Live Photos move. *Words*: every line beside
   its photo.
+  While glass moves, the scene draws every other frame (`StoryEasing`): both want the GPU at once.
+  `story_slide` in the log counts the frames missed; `-story-slides` plays the drawer to measure it.
 - **Everything shows at once and can be undone** (`StoryEditor`), one change at a time. Going
   through a month's photos doesn't add up: each takes the place of the one that was there at first,
   and the other ornaments stay as they are.

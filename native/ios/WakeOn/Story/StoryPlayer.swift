@@ -15,6 +15,14 @@ final class StoryPlayer {
     @ObservationIgnored private var endSince: Double?
     @ObservationIgnored private let motion = CMMotionManager()
     /// The grid over it moves, and needs the phone's time more.
+    /// The glass over the scene is moving.
+    @ObservationIgnored var easing = StoryEasing()
+    @ObservationIgnored private let slides = StoryHitches()
+    /// `what`: for the log, which says how smoothly it went.
+    func glassMoves(_ what: String) {
+        easing.begin(CACurrentMediaTime())
+        slides.time("story_slide \(what)", for: StoryEasing.length) { [weak self] in self?.renderer?.spent ?? 0 }
+    }
     @ObservationIgnored var scrolling = false { didSet { if scrolling != oldValue { hitches.watch(scrolling) } } }
     @ObservationIgnored private let hitches = StoryHitches()
     @ObservationIgnored private var loading: Task<Void, Never>?
@@ -311,12 +319,40 @@ final class StoryPlayer {
     }
 }
 
-/// Counts the frames the screen missed while a grid scrolled, for the log.
+/// The scene and the glass moving over it want the GPU at once: drawn at 60 frames a second under it,
+/// an iPhone 17 Pro missed 4 to 10 of the 42 frames the drawer slides in, and 0 to 1 with the scene
+/// at half that. A lighter picture didn't help.
+struct StoryEasing {
+    static let length = 0.7
+    private var until = -Double.infinity, turn = 0
+
+    mutating func begin(_ now: Double) { until = now + Self.length }
+    func on(_ now: Double) -> Bool { now < until }
+    /// Whether the scene leaves this frame as the last one was.
+    mutating func skips(_ now: Double) -> Bool {
+        guard on(now) else { turn = 0; return false }
+        turn += 1
+        return !turn.isMultiple(of: 2)
+    }
+}
+
+/// Counts the frames the screen missed while a grid scrolled or the drawer slid, for the log.
 @MainActor
 final class StoryHitches: NSObject {
     private var link: CADisplayLink?, last = 0.0, frames = 0, late = 0, worst = 0.0, began = 0.0
 
-    func watch(_ on: Bool) {
+    /// Watches something that takes this long.
+    func time(_ what: String, for seconds: Double, spent: @escaping () -> Double) {
+        watch(true)
+        let mine = began
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            // Another began before this one was over.
+            if began == mine { watch(false, what: what, more: String(format: " gpu_ms=%.1f", spent() * 1000)) }
+        }
+    }
+
+    func watch(_ on: Bool, what: String = "story_scroll", more: String = "") {
         link?.invalidate()
         link = nil
         if on {
@@ -324,8 +360,8 @@ final class StoryHitches: NSObject {
             link = CADisplayLink(target: self, selector: #selector(tick))
             link?.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
             link?.add(to: .main, forMode: .common)
-        } else if frames > 20 {
-            VoiceSessionController.appLog(String(format: "story_scroll frames=%d late=%d worst_ms=%.0f s=%.1f", frames, late, worst * 1000, CACurrentMediaTime() - began))
+        } else if frames > 5 {
+            VoiceSessionController.appLog(what + String(format: " frames=%d late=%d worst_ms=%.0f s=%.1f", frames, late, worst * 1000, CACurrentMediaTime() - began) + more)
         }
     }
 

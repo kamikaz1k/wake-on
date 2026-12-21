@@ -78,6 +78,8 @@ final class StoryRenderer {
     private var pace = GlobePace(), lastFrame = 0.0
     /// Half covered by something else to look at: lighter to draw, and no measure of how the phone keeps up.
     var calm = false
+    /// The GPU's time for a frame, lately.
+    var spent: Double { pace.busy }
 
     // MARK: Live Photos
 
@@ -181,7 +183,7 @@ final class StoryRenderer {
             }
             let before = pace.detail
             if air == nil, !calm, pace.frame(after: now - lastFrame) {
-                VoiceSessionController.appLog(String(format: "story_globe gpu_ms=%.1f late=%.2f detail=%.2f->%.2f", pace.lastSpent * 1000, pace.lastLate, before, pace.detail))
+                VoiceSessionController.appLog(String(format: "story_globe gpu_ms=%.1f late=%.2f detail=%.2f->%.2f heat=%d", pace.lastSpent * 1000, pace.lastLate, before, pace.detail, ProcessInfo.processInfo.thermalState.rawValue))
             }
             lastFrame = now
         }
@@ -462,7 +464,8 @@ struct GlobePace {
     private(set) var detail = 0.7, lastSpent = 0.0, lastLate = 0.0
     /// Not to be tried again, once it was too much.
     private var most = 0.9
-    private var frames = 0, late = 0, calm = 0, busy = 0.0
+    private var frames = 0, late = 0, calm = 0
+    private(set) var busy = 0.0
 
     mutating func spent(_ seconds: Double) { busy = busy == 0 ? seconds : busy * 0.9 + seconds * 0.1 }
 

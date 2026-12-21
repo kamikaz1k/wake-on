@@ -176,6 +176,18 @@ final class StoryBookTests: XCTestCase {
         }
     }
 
+    /// The scene draws every other frame while the glass over it moves, and all of them after.
+    func testTheSceneMakesWayForMovingGlass() {
+        var easing = StoryEasing()
+        XCTAssertFalse(easing.skips(0))
+        easing.begin(10)
+        let skipped = (0..<40).map { easing.skips(10 + Double($0) / 60) }
+        XCTAssertEqual(skipped.filter { $0 }.count, 20)
+        XCTAssertFalse(zip(skipped, skipped.dropFirst()).contains { $0 && $1 }, "never two in a row")
+        XCTAssertFalse(easing.skips(10 + StoryEasing.length))
+        XCTAssertFalse(easing.on(10 + StoryEasing.length))
+    }
+
     /// The words stay clear of the beads and of the stand, on every phone.
     func testWhereTheWordsAre() {
         for (width, height) in [(440.0, 956.0), (402, 874), (390, 844), (375, 667)] {
