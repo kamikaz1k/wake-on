@@ -262,6 +262,9 @@ final class Orrery {
             var k: Double
             /// 0 near side … 1 far side.
             var far: Double { min(1, max(0, z / (Orrery.radii[place.ring] * view.scale))) }
+            /// The disc a point of it spreads into, in points: how far out of focus it is, through
+            /// the storybook's lens focused on the orb. Nearer than the orb it stays sharp, to be read.
+            var spread: Double { StoryLens.spread(at: max(1, 1 / k)) * 440 * view.scale }
             var size: Double
             var appear: Double
             var view: Camera
@@ -386,13 +389,13 @@ final class Orrery {
                                                   startPoint: tail, endPoint: body.point), lineWidth: 1)
             guard let image = pictures[body.concept.id], body.place.picture > 0 else { return }
             c.opacity = body.appear * Orrery.ease(body.place.picture)
-            picture(image, at: body.point, size: body.size, far: body.far,
+            picture(image, at: body.point, size: body.size, far: body.far, spread: body.spread,
                     lit: 0.62 + 0.38 * min(1, max(0, 0.5 + body.z / 120)), in: &c, style: style)
         }
 
         /// A porcelain picture lit by the orb: bright on the side facing it, shaded away from it,
         /// softer and hazier the further back it is, over a soft shadow (or caught light at night).
-        private func picture(_ image: UIImage, at p: CGPoint, size: Double, far: Double, lit: Double,
+        private func picture(_ image: UIImage, at p: CGPoint, size: Double, far: Double, spread: Double, lit: Double,
                              in c: inout GraphicsContext, style: Style) {
             var lx = view.center.x - p.x, ly = view.center.y - p.y
             let l = max(hypot(lx, ly), 1); lx /= l; ly /= l
@@ -414,7 +417,10 @@ final class Orrery {
             ])
             let r = size / 2
             c.drawLayer { layer in
-                if far > 0.05 { layer.addFilter(.blur(radius: far * size * 0.035)) }
+                // As a lens blurs, not a bell curve: that only looked muddy (2026-12-21).
+                if spread > 0 {
+                    layer.addFilter(.layerShader(ShaderLibrary.lensBlur(.float(spread)), maxSampleOffset: CGSize(width: spread, height: spread)))
+                }
                 layer.draw(Image(uiImage: image), in: rect)
                 layer.blendMode = .sourceAtop
                 layer.fill(Path(rect), with: .linearGradient(gradient, startPoint: CGPoint(x: p.x + lx * r, y: p.y + ly * r),

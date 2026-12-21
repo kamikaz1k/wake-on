@@ -125,6 +125,24 @@ final class MemoryConceptsTests: XCTestCase {
         XCTAssertTrue(source.contains("const CONCEPT_INSTRUCTIONS = \"\(escaped)\";"))
     }
 
+    /// Out of focus as through a lens: in front of the orb sharp, behind it softer the further
+    /// off it is, whatever ring it's on, and never so soft it can't be told what it is.
+    func testMemoriesBlurWithDistanceBehindTheOrb() {
+        let view = Orrery.Camera(size: CGSize(width: 440, height: 800), elevation: 32, roll: -31, t: 0)
+        func body(_ ring: Int, _ turn: Double) -> Orrery.Scene.Body {
+            let place = Orrery.Place(angle: turn * 2 * .pi, radius: Orrery.radii[ring], ring: ring, born: 0, fade: 1, picture: 1, light: 0)
+            return Orrery.Scene(view: view, concepts: [MemoryConcept(label: "A", symbol: "star", prompt: "p")], places: [place], t: 10).bodies[0]
+        }
+        for ring in 0..<2 {
+            for turn in [0, 0.6, 0.75, 0.9] { XCTAssertEqual(body(ring, turn).spread, 0, "in front, at \(turn)") }
+            XCTAssertGreaterThan(body(ring, 0.25).spread, body(ring, 0.1).spread)
+        }
+        XCTAssertGreaterThan(body(1, 0.25).spread, body(0, 0.25).spread, "further off, softer")
+        let furthest = body(1, 0.25)
+        XCTAssertGreaterThan(furthest.spread, 1)
+        XCTAssertLessThan(furthest.spread, furthest.size * 0.08)
+    }
+
     /// Memories keep circling smoothly, never jump (not even when a fresher one arrives and
     /// the others move out a ring), and the orb stays exposed: only the inner ring passes
     /// behind or in front of it, briefly.

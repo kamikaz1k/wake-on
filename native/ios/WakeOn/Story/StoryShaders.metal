@@ -1,4 +1,5 @@
 #include <metal_stdlib>
+#include <SwiftUI/SwiftUI_Metal.h>
 using namespace metal;
 
 // Draws the year storybook: every sprite `StoryStage` places, in order, on one quad each.
@@ -159,6 +160,13 @@ static float4 asLight(float4 c, float spark) {
     return float4(l * (1 + spark * smoothstep(0.82, 1.0, top)) * c.a, c.a);
 }
 static float4 asStored(float4 c) { return float4(min(pow(c.rgb / max(c.a, 1e-3), 1 / 2.2), 1.0) * c.a, c.a); }
+/// The same lens for SwiftUI: the home screen's memories (MemoryOrbit.swift). `spread`: the disc's
+/// radius, in points. Porcelain clips nothing at white, so there's no `spark` to give back.
+[[ stitchable ]] half4 lensBlur(float2 at, SwiftUI::Layer layer, float spread) {
+    float4 c = float4(0);
+    for (int i = 0; i < lensPlaces; i++) c += asLight(float4(layer.sample(at + lensAt(i) * spread)), 0);
+    return half4(asStored(c / float(lensPlaces)));
+}
 
 static Cut cutAt(texture2d<float> cut, texture2d<float> rooms, float2 uv, float3 tile, float2 q, float roll, float turn, float row, float lod) {
     constexpr sampler s(filter::linear, mip_filter::linear, address::clamp_to_edge);
