@@ -201,7 +201,10 @@ for (const apart of [0.15, 0.13]) for (const from of [front, shell]) for (const 
 }
 // From the bottom row up, as the first tree had them.
 hooks.sort((a, b) => Math.round((b.at[1] - a.at[1]) / 0.1) || a.at[0] - b.at[0]);
-const info = { look: params.look || 'nordmann', detail: DETAIL, wide, tall, star: see([0, 0, sz]), foot: see([0, 0, 0]), hooks: hooks.map(h => h.at.map(v => +v.toFixed(4))), bulbs: bulbs.length, sprays: n, lens: cam.lens };
+// Clothed all over, a full cone can be hung anywhere: in even rows from the hem to near the top, every
+// fourth place for a snowflake (StoryStage.treeSpots).
+const ROWS = [[-0.3, 0.285], [-0.1, 0.3], [0.1, 0.285], [0.32, 0.155], [0.3, 0.29], [-0.195, 0.14], [-0.005, 0.15], [-0.335, 0.15], [0.185, 0.14], [-0.125, -0.005], [0.04, 0.01], [-0.255, 0.01], [0.195, -0.01], [-0.065, -0.16], [0.1, -0.15], [0.02, -0.29]];
+const info = { look: params.look || 'nordmann', detail: DETAIL, wide, tall, star: see([0, 0, sz]), foot: see([0, 0, 0]), hooks: look.point ? ROWS : hooks.map(h => h.at.map(v => +v.toFixed(4))), bulbs: bulbs.length, sprays: n, lens: cam.lens };
 fs.write('looks/tree-' + info.look + '.json', JSON.stringify(info));
 
 await ba.session.save({ path: params.out + '/tree.blend' });
