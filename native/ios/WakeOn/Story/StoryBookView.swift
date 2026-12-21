@@ -450,9 +450,7 @@ private struct StoryMetalView: UIViewRepresentable {
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
         func draw(in view: MTKView) {
             let now = CACurrentMediaTime()
-            guard !player.easing.skips(now) else { return }
-            // Still calm while the glass goes, for its half as many frames not to count as late ones.
-            let size = view.drawableSize, calm = (calm || player.easing.on(now)) && !player.storming, rate = calm && player.scrolling ? 30 : 60
+            let size = view.drawableSize, calm = calm && !player.storming, rate = calm && player.scrolling ? 30 : 60
             if view.preferredFramesPerSecond != rate { view.preferredFramesPerSecond = rate }
             player.renderer?.calm = calm
             guard size.width > 0, let pass = view.currentRenderPassDescriptor, let drawable = view.currentDrawable,

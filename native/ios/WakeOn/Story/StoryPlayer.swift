@@ -15,13 +15,12 @@ final class StoryPlayer {
     @ObservationIgnored private var endSince: Double?
     @ObservationIgnored private let motion = CMMotionManager()
     /// The grid over it moves, and needs the phone's time more.
-    /// The glass over the scene is moving.
-    @ObservationIgnored var easing = StoryEasing()
     @ObservationIgnored private let slides = StoryHitches()
-    /// `what`: for the log, which says how smoothly it went.
+    /// The glass over the scene is moving: the log says how smoothly it went. The scene isn't drawn any
+    /// less for it (the user, 21 Dec 2026: the globe is the main act); drawn at half the rate meanwhile,
+    /// the drawer missed 0 to 1 of its 42 frames instead of 4 to 10.
     func glassMoves(_ what: String) {
-        easing.begin(CACurrentMediaTime())
-        slides.time("story_slide \(what)", for: StoryEasing.length) { [weak self] in self?.renderer?.spent ?? 0 }
+        slides.time("story_slide \(what)", for: 0.7) { [weak self] in self?.renderer?.spent ?? 0 }
     }
     @ObservationIgnored var scrolling = false { didSet { if scrolling != oldValue { hitches.watch(scrolling) } } }
     @ObservationIgnored private let hitches = StoryHitches()
@@ -316,23 +315,6 @@ final class StoryPlayer {
         if let clear = moment?.turn.clear { moment?.turn.clear = clear * (1 - veil) }
         return renderer.encode(draws, to: pass, height: height, globe: moment.map { ($0, stage, still ? 0 : dt, now, nil) },
                                storm: storm.map { ($0, stage.place(at: position), style, dt, still) })
-    }
-}
-
-/// The scene and the glass moving over it want the GPU at once: drawn at 60 frames a second under it,
-/// an iPhone 17 Pro missed 4 to 10 of the 42 frames the drawer slides in, and 0 to 1 with the scene
-/// at half that. A lighter picture didn't help.
-struct StoryEasing {
-    static let length = 0.7
-    private var until = -Double.infinity, turn = 0
-
-    mutating func begin(_ now: Double) { until = now + Self.length }
-    func on(_ now: Double) -> Bool { now < until }
-    /// Whether the scene leaves this frame as the last one was.
-    mutating func skips(_ now: Double) -> Bool {
-        guard on(now) else { turn = 0; return false }
-        turn += 1
-        return !turn.isMultiple(of: 2)
     }
 }
 
