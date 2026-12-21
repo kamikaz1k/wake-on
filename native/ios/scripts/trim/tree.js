@@ -29,6 +29,10 @@ const LOOKS = {
   snowy: { lush: true, species: 'noble', wide: 0.345, tiers: 7, step: 0.50, thick: 1450, droop: 0.50, frost: 0.72, pads: 0.42, lights: 1.8, moon: 0.95, fill: 5200, sky: 0.60, bulbs: 0.28, boughs: 15 },
   // Dressed: broad, with gold ribbon falling round it, berries and cones.
   grand: { lush: true, species: 'nordmann', wide: 0.39, tiers: 6, step: 0.40, thick: 1500, droop: 0.50, taper: 0.92, frost: 0, pads: 0, lights: 2.6, dressed: true, moon: 1.5, fill: 11000, sky: 0.65, bulbs: 0.7 },
+  // As one stands in a sitting room: a straight, even cone, fine tips held out level, lights deep inside it too.
+  classic: { lush: true, species: 'nordmann', wide: 0.335, tiers: 11, step: 0.16, thick: 2600, size: 0.82, droop: 0.18, taper: 0.88, warm: true, point: true, boughs: 24, frost: 0, pads: 0, deep: true, lights: 3.4, moon: 1.3, fill: 9000, sky: 0.6, bulbs: 0.75 },
+  // The same, hung with red and gold glass and clip-on candles.
+  parlour: { lush: true, species: 'nordmann', wide: 0.335, tiers: 11, step: 0.16, thick: 2600, size: 0.82, droop: 0.18, taper: 0.88, warm: true, point: true, boughs: 24, frost: 0, pads: 0, deep: true, lights: 3.4, baubles: true, moon: 1.3, fill: 9000, sky: 0.6, bulbs: 0.75 },
 };
 const look = LOOKS[params.look || 'nordmann'], sp = SPECIES[look.species];
 /* The part of the picture the tree is in, for `detail`: left, top, right, bottom, in screen widths from its middle. */
@@ -53,7 +57,8 @@ await timber.upload('Timber', [trunk]);
 /* Bulbs at the ends of sprays, mostly on the side we see. */
 const lit = ['A', 'B', 'C'].map(g => bulb('Bulb' + g, 0)), bulbs = [];
 for (const s of stations) {
-  if (R() > (s.out[1] < 0.2 ? 0.20 : 0.07) * Math.min(1, 1500 / stations.length) * (look.lights || 1)) continue;
+  if (s.deep && s.out[1] > 0.3) continue;
+  if (R() > (s.out[1] < 0.2 ? 0.20 : 0.07) * (s.deep ? 0.6 : 1) * Math.min(1, 1500 / stations.length) * (look.lights || 1)) continue;
   if (bulbs.some(b => Math.hypot(b[0] - s.P[0], b[1] - s.P[1], b[2] - s.P[2]) < (look.lights ? 0.065 : 0.09))) continue;
   bulbs.push(add(s.P, add(mul(s.out, 0.02), [0, 0, 0.012])));
 }
@@ -73,6 +78,29 @@ if (look.dressed) {
   bpy.ops.mesh.primitive_uv_sphere_add({ radius: 0.0095, segments: 14, ring_count: 8, location: [0, 0, -5] });
   const one = bpy.context.active_object.data; one.shade_smooth(); one.materials.append(red); let k = 0; const at = [];
   for (const q of stations) { if (R() > 0.12 || at.some(b => Math.hypot(...sub(b, q.P)) < 0.16)) continue; at.push(q.P); for (let j = 0; j < 8; j++) place(one, 'Berry' + k++, add(q.P, [0.034 * (R() - 0.5), 0.034 * (R() - 0.5), 0.034 * (R() - 0.5)]), [1, 0, 0], [0, 0, 1], 0.8 + 0.4 * R()); }
+}
+
+/* Red and gold glass among the boughs, and candles clipped upright on them. */
+if (look.baubles) {
+  const glass = (n, c, metal, rough) => material(n, [['b', 'ShaderNodeBsdfPrincipled', {}, { 'Base Color': c, Metallic: metal, Roughness: rough, 'Coat Weight': 1, 'Coat Roughness': 0.03 }], ['out', 'ShaderNodeOutputMaterial', {}, { Surface: 'b.BSDF' }]]);
+  const kinds = [glass('Red', [0.36, 0.012, 0.016, 1], 0.55, 0.16), glass('RedMatte', [0.30, 0.010, 0.014, 1], 0.2, 0.45), glass('Gold', [0.80, 0.50, 0.17, 1], 1, 0.16), glass('Champagne', [0.86, 0.70, 0.46, 1], 1, 0.32)];
+  const balls = kinds.map((m, i) => { bpy.ops.mesh.primitive_uv_sphere_add({ radius: 1, segments: 28, ring_count: 16, location: [0, 0, -5] }); const o = bpy.context.active_object; o.data.shade_smooth(); o.data.materials.append(m); o.hide_render = true; return o.data; });
+  const at = [];
+  for (const q of stations) {
+    if (q.deep || R() > 0.5) continue;
+    const z = q.P[2], r = 0.040 + 0.022 * R() * (1 - 0.5 * z / height);
+    if (z < 0.2 || z > height - 0.3 || at.some(b => Math.hypot(...sub(b, q.P)) < 0.21)) continue;
+    at.push(q.P); place(balls[Math.floor(R() * balls.length)], 'Ball' + at.length, add(q.P, add(mul(q.out, -0.6 * r), [0, 0, -r])), [1, 0, 0], [0, 0, 1], r);
+  }
+  const wax = material('Wax', [['b', 'ShaderNodeBsdfPrincipled', {}, { 'Base Color': [0.85, 0.80, 0.68, 1], Roughness: 0.4, 'Subsurface Weight': 0.5, 'Subsurface Radius': [0.3, 0.2, 0.1] }], ['out', 'ShaderNodeOutputMaterial', {}, { Surface: 'b.BSDF' }]]);
+  const flame = material('Flame', [['e', 'ShaderNodeEmission', {}, { Color: [1, 0.62, 0.25, 1], Strength: 60 }], ['out', 'ShaderNodeOutputMaterial', {}, { Surface: 'e.Emission' }]]);
+  const lit_ = [];
+  for (const q of stations) {
+    if (q.deep || q.out[1] > -0.2 || R() > 0.3 || q.P[2] < 0.3 || q.P[2] > height - 0.35 || lit_.some(b => Math.hypot(...sub(b, q.P)) < 0.28) || at.some(b => Math.hypot(...sub(b, q.P)) < 0.08)) continue;
+    lit_.push(q.P);
+    bpy.ops.mesh.primitive_cylinder_add({ radius: 0.0075, depth: 0.06, vertices: 12, location: add(q.P, [0, 0, 0.03]) }); bpy.context.active_object.data.materials.append(wax);
+    bpy.ops.mesh.primitive_uv_sphere_add({ radius: 0.006, segments: 10, ring_count: 6, location: add(q.P, [0, 0, 0.071]) }); const f = bpy.context.active_object; f.scale = [0.7, 0.7, 1.8]; f.data.materials.append(flame);
+  }
 }
 
 /* The star: five points, cut like a stone, glass that can glow. */
@@ -140,6 +168,9 @@ sky.inputs.get('Strength').default_value = look.sky;
 const moon = bpy.data.lights.new('Moon', 'SUN'); moon.energy = look.moon; moon.color = [0.62, 0.76, 1]; moon.angle = 0.06;
 const moonAt = bpy.data.objects.new('Moon', moon); scene.collection.objects.link(moonAt); moonAt.rotation_euler = [1.0, 0, 0.95];
 const fill = bpy.data.lights.new('Fill', 'SPOT'); fill.energy = look.fill; fill.spot_size = 0.30; fill.spot_blend = 0.7; fill.shadow_soft_size = 0.6; fill.color = [0.7, 0.82, 1];
+// A warm tree is lit as in a room: the lamp in front is warm, the moon weak, and its own lights glow out from inside it.
+let hearth = null;
+if (look.warm) { fill.color = [1, 0.80, 0.56]; moon.energy *= 0.45; const g = bpy.data.lights.new('Inside', 'POINT'); g.energy = 90; g.color = [1, 0.70, 0.38]; g.shadow_soft_size = 0.5; hearth = bpy.data.objects.new('Inside', g); scene.collection.objects.link(hearth); hearth.location = [0, 0.05, 0.7]; }
 const fillAt = bpy.data.objects.new('Fill', fill); scene.collection.objects.link(fillAt); fillAt.location = [-3.5, -8, 4.2]; fillAt.rotation_euler = Vector([0, 0, 1.15]).sub(fillAt.location).to_track_quat('-Z', 'Y').to_euler();
 
 /* The camera: the trunk's foot and the star's place fall where StoryStage hangs things. */
@@ -193,7 +224,7 @@ if (wanted.includes('detail')) {
   shots.detail = (await ba.render.frame({ path: params.out + '/tree-detail.png', percentage: pct })).stats;
   r.use_border = false; r.use_crop_to_border = false; r.resolution_x = W; r.resolution_y = H;
 }
-moonAt.hide_render = true; fillAt.hide_render = true; sky.inputs.get('Strength').default_value = 0;
+moonAt.hide_render = true; fillAt.hide_render = true; if (hearth) hearth.hide_render = true; sky.inputs.get('Strength').default_value = 0;
 for (const l of lanterns) l.hide_render = true;
 scene.view_settings.view_transform = 'Standard'; scene.view_settings.look = 'None';
 const power = m => m.node_tree.nodes.get('Principled BSDF').inputs.get('Emission Strength');

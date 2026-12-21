@@ -362,19 +362,22 @@ export function lush(R, shoots, look, H = 2.0, name = 'T') {
     const area = Math.PI * look.wide * H * H, count = Math.round(area * look.thick * share);
     for (let i = 0; i < count; i++) {
       const u = 1 - Math.sqrt(1 - 0.985 * (i + R()) / count), a = i * 2.39996 + 0.5 * R(), z = foot + (H - foot - 0.04) * u, { r, f, b } = reach(u, a);
-      const out = [Math.cos(a), Math.sin(a), 0], k = size * (0.80 + 0.40 * R()) * (1 - 0.42 * u), long = 0.15 * k;
+      const out = [Math.cos(a), Math.sin(a), 0], k = size * (look.size ?? 1) * (0.80 + 0.40 * R()) * (1 - 0.42 * u), long = 0.15 * k;
       // A skirt's lower edge hangs and reaches out; above it they lie closer along the slope. Near the top they rise.
       const pitch = -look.droop * (1 - u) * (1.0 - 0.9 * f) - 0.25 * (1 - b) * (1 - u) + 1.05 * Math.pow(u, 3) + 0.45 * (R() - 0.5), yaw = 1.5 * (R() - 0.5);
       const flat = norm([out[0] * Math.cos(yaw) - out[1] * Math.sin(yaw), out[1] * Math.cos(yaw) + out[0] * Math.sin(yaw), 0]), d = norm([flat[0] * Math.cos(pitch), flat[1] * Math.cos(pitch), Math.sin(pitch)]);
       const P = add([0, 0, z], mul(out, Math.max(0, r * inset - long * 0.75))), up = norm(add([0, 0, 1], mul(cross(d, [0, 0, 1]), 0.9 * (R() - 0.5))));
       put(shoots[Math.floor(R() * shoots.length)], P, d, up, k);
-      if (inset < 1) continue;
+      if (inset < 1) { if (look.deep && R() < 0.5) stations.push({ P: add(P, mul(d, long)), out, f, deep: true }); continue; }
       const end = add(P, mul(d, long));
       stations.push({ P: end, out, f });
       if (f < 0.35 && R() < 0.25) tips.push({ P: add(end, mul(d, 0.02)), out, L: r });
       if (look.pads) for (let j = 0; j < 4; j++) if (R() < look.pads.share * (1 - 0.4 * f)) put(look.pads.meshes[Math.floor(R() * look.pads.meshes.length)], add(P, add(mul(d, long * (0.15 + 0.2 * j)), [0.02 * (R() - 0.5), 0.02 * (R() - 0.5), 0.003])), d, [0, 0, 1], 0.55 + 0.55 * R());
     }
   }
+  // A full tree runs right up to a point under the star, no bare leader.
+  if (look.point) for (let i = 0; i < 90; i++) { const u = i / 90, a = i * 2.39996, z = H * (0.80 + 0.17 * u), r = look.wide * H * Math.pow(1 - z / H, look.taper ?? 0.95) * 0.75, rise = -0.1 + 0.6 * u, d = norm([Math.cos(a) * Math.cos(rise), Math.sin(a) * Math.cos(rise), Math.sin(rise)]);
+    const P = [r * Math.cos(a) * 0.5, r * Math.sin(a) * 0.5, z]; put(shoots[i % shoots.length], P, d, norm(cross(cross(d, [0, 0, 1]), d)), 0.95 - 0.45 * u); stations.push({ P: add(P, mul(d, 0.1)), out: [Math.cos(a), Math.sin(a), 0], f: 0 }); }
   for (let i = 0; i < 26; i++) { const a = i * 2.4, rise = 0.5 + 0.9 * i / 26, d = norm([Math.cos(a) * Math.cos(rise), Math.sin(a) * Math.cos(rise), Math.sin(rise)]); put(shoots[i % shoots.length], [0, 0, H - 0.20 + 0.11 * i / 26], d, norm(cross(cross(d, [0, 0, 1]), d)), 0.60); }
   return { timber, tips, stations, count: n, objects: made };
 }
