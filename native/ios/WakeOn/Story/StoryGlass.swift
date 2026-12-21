@@ -164,42 +164,30 @@ private extension Path {
     }
 }
 
-/// Ferns of frost, growing out of a corner.
+/// Ferns of ice along the top of the glass, thickest in its corners (`scripts/trim/frost.py`).
 struct StoryFrost: View {
-    private static let ferns: Path = {
-        var path = Path(), n = 0.0
-        func chance(_ from: Double, _ to: Double) -> Double { n += 1; return from + (to - from) * StoryStage.hash(n * 1.37) }
-        func grow(_ x: Double, _ y: Double, _ way: Double, _ length: Double, _ left: Int) {
-            guard length >= 3 else { return }
-            let parts = max(3, Int(length / 4.2)), step = length / Double(parts)
-            var (x, y, way) = (x, y, way)
-            for i in 1...parts {
-                way += chance(-0.045, 0.045)
-                let next = (x + step * cos(way), y + step * sin(way))
-                path.move(to: CGPoint(x: x, y: y)); path.addLine(to: CGPoint(x: next.0, y: next.1))
-                (x, y) = next
-                guard left > 0 else { continue }
-                let side = length * 0.36 * (1 - Double(i) / Double(parts + 1)) * chance(0.8, 1.15)
-                for turn in [-1.0, 1.0] { grow(x, y, way + turn, side, left - 1) }
-            }
-        }
-        for (way, length) in [(0.10, 128.0), (0.42, 92), (0.78, 84), (1.14, 78), (1.47, 100)] { grow(3, 3, way, length, 2) }
-        return path.strokedPath(StrokeStyle(lineWidth: 0.65, lineCap: .round))
-    }()
+    private static let size = CGSize(width: 428, height: 460.0 / 3)
 
     var body: some View {
-        HStack {
-            corner
-            Spacer(minLength: 0)
-            corner.scaleEffect(x: -1)
+        GeometryReader { space in
+            if space.size.width < Self.size.width * 1.1 {
+                Image(.frost).resizable().scaledToFit().frame(width: space.size.width)
+            } else {    // on its side, the phone is wider than the picture: a half for each corner
+                HStack {
+                    half(.leading)
+                    Spacer(minLength: 0)
+                    half(.trailing)
+                }
+            }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private var corner: some View {
-        Self.ferns.fill(.white.opacity(0.55)).frame(width: 150, height: 120)
-            .mask { RadialGradient(colors: [.black, .black.opacity(0.8), .clear], center: .topLeading, startRadius: 10, endRadius: 138) }
+    private func half(_ side: Alignment) -> some View {
+        Image(.frost).resizable().frame(width: Self.size.width, height: Self.size.height)
+            .frame(width: Self.size.width / 2, alignment: side).clipped()
+            .mask { LinearGradient(colors: [.black, .black, .clear], startPoint: side == .leading ? .leading : .trailing, endPoint: side == .leading ? .trailing : .leading) }
     }
 }
 

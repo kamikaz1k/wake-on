@@ -23,7 +23,9 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
 - **The beads** (`StoryBeads`): one for every page, cover to tree. Slide along them to go anywhere;
   the page's name shows over the finger. They stay where they are whatever else is open, and light
   up one by one while photos are found or the video is made.
-- **Edit is one drawer** (`StoryDrawer`) with four tabs, frost in its corners, and the scene moved up
+- **Edit is one drawer** (`StoryDrawer`) with four tabs, ferns of frost in its
+  corners (`scripts/trim/frost.py`; the user chose them from five, thin lines had looked like a
+  spider's web), and the scene moved up
   above it. *Photos*: the month's, or the whole year's for the cover, as in the Photos app; the one
   tapped is in the globe at once. *Ornaments*: this one, this page or all year; on the last page the
   tree's top as well. *Globe*: the five, and whether Live Photos move. *Words*: every line beside
