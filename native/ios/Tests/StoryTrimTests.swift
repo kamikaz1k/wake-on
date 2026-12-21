@@ -393,7 +393,9 @@ final class StoryTrimTests: XCTestCase {
             for step in 0...(book.count - 1) * 8 {
                 let position = Double(step) / 8
                 let draws = stage.draws(at: position, t: 5, stir: 0, sinceEnd: 0) { _ in 1 }
-                for name in ["garland", "garland-far"] {
+                // Behind a dressed garland there's no second strand.
+                if StoryTrim.garland != nil { XCTAssertFalse(draws.contains { $0.texture == "garland-far" }) }
+                for name in StoryTrim.garland == nil ? ["garland", "garland-far"] : ["garland"] {
                     let tiles = draws.filter { $0.texture == name }.map(\.sprite.place).sorted { $0.x < $1.x }
                     XCTAssertFalse(tiles.isEmpty, "\(style) \(name) at \(position)")
                     guard let first = tiles.first, let last = tiles.last else { continue }
@@ -405,7 +407,11 @@ final class StoryTrimTests: XCTestCase {
             // What hangs behind the garland hangs from the strand behind it, which is lower on the screen.
             let far = stage.ornaments(of: book.pages[0]).filter(\.behind)
             XCTAssertFalse(far.isEmpty)
-            for o in far { XCTAssertGreaterThan(o.hook, StoryStage.garlandY(o.x, half: Self.phone / 2) - 0.02); XCTAssertLessThan(o.hook, o.y - o.r) }
+            for o in far {
+                // Behind a dressed one its thread comes down from among the greens.
+                if StoryTrim.garland == nil { XCTAssertGreaterThan(o.hook, StoryStage.garlandY(o.x, half: Self.phone / 2) - 0.02) } else { XCTAssertLessThan(o.hook, StoryStage.reach(o.x, 0) - stage.eaves) }
+                XCTAssertLessThan(o.hook, o.y - o.r)
+            }
         }
     }
 

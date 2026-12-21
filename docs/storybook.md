@@ -134,15 +134,25 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
      were a third of that, which is why it read as tinsel). The tree grows a trunk, a whorl of
      boughs for each year, weaker ones between, each bough forking in its own plane, bare near
      the trunk, its tips turned up, so there are tiers, gaps into a dark inside and a trunk.
-   - *Looks.* Both come in three, numbered for talking about them. Garlands: 1 `nordmann` (the one in the app: deep
-     glossy green), 2 `noble` (blue-grey, frosted), 3 `mixed` (noble fir, cedar, pine and a few
-     cones). Trees: 1 `nordmann` (full, the one in the app), 2 `noble` (open
-     tiers, the trunk showing, a dusting of snow, a harder moon), 3 `spruce` (after snowfall,
-     under a lighter sky). Each is packed once into `scripts/trim/looks/<garland|tree>-<name>.globe`,
+   - *Looks.* Both come in several, numbered for talking about them; the numbers don't change.
+     Garlands: 1 `nordmann`, 2 `noble`, 3 `mixed` are one strand across the top (`garland.js`).
+     The user found that odd, so three are dressed and arranged (`arrange.js`, `dress.js`):
+     4 `doorway` (down both sides, blue ribbon and a bow), 5 `parted` (full corners, open middle,
+     two red bows), **6 `mantel` (one deep bank with cones, berries and a little snow; the one in the app)**.
+     Trees: 1 `nordmann`, 2 `noble`, 3 `spruce` are grown like real ones and read as bare and thin.
+     The rest are fuller than any that grow (`lush` in `conifer.js`): 4 `storybook`, 5 `grand` (gold
+     ribbon, berries), 6 `snowy`, 7 `classic` (a straight cone to a point under the star, warm
+     light from inside), **8 `parlour` (the same with red and gold glass and candles; the one in the app)**.
+     Each is packed once into `scripts/trim/looks/<garland|tree>-<name>.globe`,
      outside the app; `looks/chosen.json` names the two that `trim.globe` carries, and
      `node scripts/trim/looks.js use garland noble` (or `use tree spruce`) swaps one in. A tree's
-     file says where its star and hooks are, and `StoryStage` reads them from `trim.globe`
-     (`StoryTrim.tree`), so no code changes with the tree. `node scripts/trim/looks.js` lists them.
+     file says where its star and hooks are and a dressed garland's how low it reaches, so
+     `StoryStage` keeps ornaments clear of it, and no code changes with either.
+     `node scripts/trim/looks.js` lists them.
+   - *The top of the tree* is the reader's choice (`TreeTop`, `StoryWords.top`): crystal star, gold
+     star, starlight, snowflake (what a book starts with) or velvet bow. Hold it, or open Ornaments
+     on the tree's page. Gold, starlight and bow are pictures from `toppers.js`, packed by
+     `node scripts/trim/looks.js tops <folder>`; the other two are the crystals.
      Their fairy lights are separate pictures, every third bulb in its own colour channel, added
      on top: that's how the tree lights from the bottom up, with the glow on the snow following. The tree's page is one picture of the whole place (fir, snow, far wood,
      dusk), the same after every style: a room fades into it, Winter Hills slides to it. Ornaments
@@ -170,7 +180,7 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
    - *Snowflakes* are four designs of cut stones. The script follows a ray through every pixel
      once (`crystal.js`) and keeps the direction in the room it ends in, which the shader looks
      up. They hang from the garland between the photos and on the tree, turn on their threads,
-     and can't be tapped. The tree's star is a fifth design, lit warm.
+     and can't be tapped. The tree's crystal star is a fifth design, lit warm.
    - *Each room's light* is a small picture of every direction (`ROOMS` in `crystal.js`: colours,
      a window, lamps). Crystal mirrors and bends it, so it sparkles as it turns and belongs to the
      room; the garland takes the room's colour (`GlobeStyle.trim`).
@@ -216,8 +226,8 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
    The garland fades as you go in. So it stays sharp, the tree's file has a second picture of the
    tree alone at 3840 x 5120 (`sceneDetail`, 1.8 MB), which fades in over the page's own from
    1.1 times; it's read when zooming starts and let go on leaving the page (about 105 MB of
-   texture while it's there). Only the looks rendered with `detail` have one (Nordmann and noble;
-   the spruce goes soft when zoomed). To make one, about 25 minutes of Cycles:
+   texture while it's there). Only the looks rendered with `detail` have one (Nordmann, noble and
+   parlour; the others go soft when zoomed). To make one, about 25 minutes of Cycles:
    `ba --session t script --timeout_ms 3400000 --root scripts/trim --module_paths scripts/trim --params '{"out":"<its renders>","look":"spruce","samples":180,"passes":["detail"]}' scripts/trim/tree.js`,
    then `node scripts/trim/looks.js pack tree spruce <its renders>` and `use tree spruce`. Leaving the page goes back to the whole of it. VoiceOver has a
    zoom action; with Reduce Motion it moves at once. The film is drawn without it.

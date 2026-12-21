@@ -66,6 +66,17 @@ struct StoryStage {
     /// The garland's picture, height over width.
     static let garlandShape = StoryTrim.garland?.shape ?? 0.30
     private var half: Double { height / 2 }
+    /// Between a dressed garland's middle and the globe there must be room for things to hang: where
+    /// the globe stands tall or the screen is short, the garland goes up, past the screen's top.
+    private var lift: Double {
+        guard StoryTrim.garland != nil else { return 0 }
+        let globe = place(at: 1)
+        return min(max(0, Self.under + Self.reach(0, 0.3) - (globe.y - globe.r + half)), 0.12)
+    }
+    /// The room that takes, in screen widths.
+    static let under = 0.39
+    /// Half the screen's height as the garland has it: from the page's middle up to the garland's top.
+    var eaves: Double { half + lift }
 
     /// An ornament between its place and the globe. `page`: as in `position`. `away`: 0 on its
     /// thread … 1 in the globe. `mist`: how much the snow hides the globe's photo.
@@ -358,8 +369,17 @@ struct StoryStage {
             let hung = spots.enumerated().map { i, spot in
                 let n = Double(month * 4 + i) + Double(turn) * 61.7
                 return Hung(side * spot.0 * (i == 2 ? 1 : across) + 0.12 * play * (Self.hash(n) - 0.5), spot.1 + 0.24 * (Self.hash(n + 0.5) - 0.5) - half, real: Self.ornamentSize,
-                            distance: spot.2 * (1 + 0.03 * (Self.hash(n + 0.25) - 0.5)), half: half)
+                            distance: spot.2 * (1 + 0.03 * (Self.hash(n + 0.25) - 0.5)), half: eaves)
             }
+            let free = hung.indices.map { i in clearance(hung[i], among: hung[..<i]) }.min() ?? 0
+            if free > most { (best, most) = (hung, free) }
+            if most >= Self.least { break }
+        }
+        // Still tight: from the best of them, one thing nudged at a time, for as long as that helps.
+        for turn in 0..<(most < Self.least ? 1200 : 0) {
+            let n = Double(month * 977 + turn) * 1.37, i = turn % best.count, old = best[i], step = 0.10 * (1 - Double(turn) / 1200) + 0.01
+            var hung = best
+            hung[i] = Hung(old.x + step * (Self.hash(n) - 0.5) * 2, old.y + step * (Self.hash(n + 0.5) - 0.5) * 2, real: Self.ornamentSize, distance: old.distance, half: eaves)
             let free = hung.indices.map { i in clearance(hung[i], among: hung[..<i]) }.min() ?? 0
             if free > most { (best, most) = (hung, free) }
             if most >= Self.least { break }
@@ -370,7 +390,7 @@ struct StoryStage {
             var found: Hung?, free = Self.least * 0.75
             for n in 0..<160 {
                 let h = Double(month * 331 + i * 173 + n)
-                let one = Hung(0.9 * (Self.hash(h) - 0.5), 0.29 + 0.12 * Self.hash(h + 0.5) - half, real: Self.flakeSize, distance: distance, half: half)
+                let one = Hung(0.9 * (Self.hash(h) - 0.5), 0.29 + 0.12 * Self.hash(h + 0.5) - half, real: Self.flakeSize, distance: distance, half: eaves)
                 let here = clearance(one, among: (best + flakes)[...], neck: 1)
                 if here > free { (found, free) = (one, here) }
             }
@@ -388,7 +408,7 @@ struct StoryStage {
         var free = min(0.5 - abs(one.x) - spread, hypot(one.x - globe.x, one.y - globe.y) - globe.r - spread) + Self.least * 0.6
         let greens = one.near ? -half + 0.20 : one.hook + 0.05
         free = min(free, one.y - neck * one.r - greens + Self.least)
-        if StoryTrim.garland != nil, !one.near { free = min(free, one.y - neck * one.r + half - Self.reach(one.x, one.r * 0.8) + Self.least * 0.6) }
+        if StoryTrim.garland != nil, !one.near { free = min(free, one.y - neck * one.r + eaves - Self.reach(one.x, one.r * 0.8) + Self.least * 0.6) }
         for other in others {
             free = min(free, hypot(one.x - other.x, one.y - other.y) - one.r - other.r)
             // The lower one's thread goes up past the other.
@@ -714,12 +734,12 @@ struct StoryStage {
         for f in all.sorted(by: { $0.distance > $1.distance }) where !f.near { hang(f) }
         defer { for f in all where f.near { hang(f) } }
         let depth = Self.spacing * Self.garlandShape / 2, rim = room.rim + (dusk.rim - room.rim) * Float(night)
-        var fir = sprite(.lit, x, -half + depth, Self.spacing / 2, depth, alpha: shown("garland"), color: light, texture: "garland", param: 1)
+        var fir = sprite(.lit, x, -eaves + depth, Self.spacing / 2, depth, alpha: shown("garland"), color: light, texture: "garland", param: 1)
         fir.sprite.clip = SIMD4(rim.x, rim.y, 0, rim.z)
         out.append(fir)
         // Its bulbs, steady: nothing on the page twinkles.
         let lit = Float(lamps * 0.9)
-        out.append(sprite(.shine, x, -half + depth, Self.spacing / 2, depth, alpha: shown("garland-lights"), color: Self.rgb(0xFFB866), texture: "garland-lights",
+        out.append(sprite(.shine, x, -eaves + depth, Self.spacing / 2, depth, alpha: shown("garland-lights"), color: Self.rgb(0xFFB866), texture: "garland-lights",
                           param: -2, extra: SIMD4(lit, lit, lit, 0)))
     }
 

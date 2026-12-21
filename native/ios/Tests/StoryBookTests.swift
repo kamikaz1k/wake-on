@@ -384,9 +384,11 @@ final class StoryBookTests: XCTestCase {
                     }
                     XCTAssertNil(stage.ornament(at: (0, 0.2), position: Double(index)), "the globe itself is for shaking")
                 }
-                let cover = stage.ornament(at: (0.35, 0.6 - height / 2), position: 0)
+                // The cover's hang as January's do.
+                let first = stage.ornaments(of: StoryPage(month: 1, start: .distantPast, photos: book.cover, line: ""))[0]
+                let cover = stage.ornament(at: (first.x, first.y), position: 0)
                 XCTAssertEqual(cover?.ornament, style == .classic ? nil : 0)
-                XCTAssertNil(stage.ornament(at: (0.35, 0.6 - height / 2), position: Double(book.count - 1)), "nothing to put it in on the tree's page")
+                XCTAssertNil(stage.ornament(at: (first.x, first.y), position: Double(book.count - 1)), "nothing to put it in on the tree's page")
             }
         }
     }
