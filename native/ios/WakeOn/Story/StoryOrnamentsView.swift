@@ -63,7 +63,7 @@ struct StoryOrnamentsView: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationBackground(Color(.systemBackground))
-        .onAppear { if photo != nil { scope = .photo } }
+        .onAppear { scope = photo != nil ? .photo : .page }
         .onChange(of: photo) { _, new in
             if new != nil { scope = .photo } else if scope == .photo { scope = .page }
         }
@@ -137,7 +137,7 @@ extension StoryWords {
     }
 }
 
-private extension GlobeStyle {
+extension GlobeStyle {
     /// About the colour of the room's wall.
     var wall: Color {
         switch self {

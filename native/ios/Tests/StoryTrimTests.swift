@@ -91,7 +91,8 @@ final class StoryTrimTests: XCTestCase {
     /// Draws a moment of the book; returns its pixels (blue, green, red, alpha) and width.
     private func draw(_ renderer: StoryRenderer, _ book: StoryBook, _ globe: GlobeScene?, at position: Double, t: Double = 43, sinceEnd: Double = -1,
                       height: Double = StoryTrimTests.phone, flight: StoryStage.Flight? = nil, room: Bool = true, zoom: StoryZoom? = nil, keep: String? = nil) throws -> (pixels: [UInt8], width: Int, height: Int) {
-        let w = saving ? 1320 : 330, h = Int((Double(w) * height).rounded())
+        // Looked at closer, at a phone's size: what's finer is lost in a small picture.
+        let w = saving || zoom != nil ? 1320 : 330, h = Int((Double(w) * height).rounded())
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: w, height: h, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
         let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: d)), stage = StoryStage(book: book, height: height, flight: flight)
@@ -167,6 +168,35 @@ final class StoryTrimTests: XCTestCase {
             _ = try draw(renderer, book, globe, at: 10, height: 16.0 / 9, keep: "\(style)-page-film")
             _ = try draw(renderer, book, globe, at: 12.4, sinceEnd: 0, keep: "\(style)-to-tree")
             _ = try draw(renderer, book, globe, at: 13, sinceEnd: 8, keep: "\(style)-tree")
+        }
+    }
+
+    /// The pictures of the globes by themselves (Assets.xcassets/Globes): `TRIM_OUT` saves each on its
+    /// table without a photo, and scripts/globes/cutout.swift cuts it out.
+    func testGlobePictures() async throws {
+        try XCTSkipUnless(saving, "only makes pictures")
+        for style in GlobeStyle.allCases {
+            let (renderer, book, globe) = try await ready(style), w = 1320, h = Int((Double(w) * Self.phone).rounded())
+            let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StoryRenderer.format, width: w, height: h, mipmapped: false)
+            d.usage = [.renderTarget, .shaderRead]
+            let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: d)), stage = StoryStage(book: book, height: Self.phone)
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].storeAction = .store
+            var moment = stage.moment(at: 0)
+            moment?.turn = GlobeTurn(yaw: 0, sway: 0, mist: 0, clear: 0)
+            let draws = stage.draws(at: style == .classic ? 12 : 0, t: 43, stir: 0, sinceEnd: -1) { $0 == "globe" || $0 == "plate-12" ? 1 : 0 }
+                .filter { style == .classic || $0.texture == "globe" }
+            for _ in 0..<(style == .classic ? 1 : 12) {
+                let commands = try XCTUnwrap(renderer.encode(draws, to: pass, height: Self.phone, globe: moment.map { ($0, stage, 1.0 / 30, 0, globe) }))
+                commands.commit()
+                commands.waitUntilCompleted()
+                XCTAssertNil(commands.error)
+            }
+            let canvas = try XCTUnwrap(StoryArt.canvas(w, h)), data = try XCTUnwrap(canvas.data)
+            target.getBytes(data, bytesPerRow: canvas.bytesPerRow, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+            try UIImage(cgImage: XCTUnwrap(canvas.makeImage())).pngData()?.write(to: URL(fileURLWithPath: XCTUnwrap(env["TRIM_OUT"])).appendingPathComponent("globe-\(style.rawValue).png"))
         }
     }
 
@@ -251,6 +281,7 @@ final class StoryTrimTests: XCTestCase {
         } }
         let stage = StoryStage(book: plain, height: Self.phone)
         XCTAssertTrue(stage.onTop(at, position: last))
+        XCTAssertEqual(stage.part(at: at, page: Int(last)), .top, "holding it changes it")
         XCTAssertFalse(stage.onTop(at, position: last - 1), "only on the tree's page")
         XCTAssertFalse(stage.onTop((at.x, at.y + 0.4), position: last))
         var words = StoryWords()

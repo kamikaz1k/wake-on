@@ -30,6 +30,11 @@ struct HomeView: View {
     /// starting a chat moves and grows the orb into place. Only the way up is animated: the phone
     /// hung (watchdog kill) right as a call ended and the orb animated back down, 2026-11-24.
     @Namespace private var orbSpace
+    /// The storybook, opened from its globe (screenshot launch argument: -story).
+    @State private var openStory = StoryGate.isOpen() && ProcessInfo.processInfo.arguments.contains("-story")
+    @State private var storyIsOpen = StoryGate.isOpen()
+    @Namespace private var storySpace
+    @Environment(\.scenePhase) private var scenePhase
 
     private var visualizer: VoiceVisualizer {
         VoiceVisualizer(style: visualizerStyle, palette: .named(visualizerPalette))
@@ -77,6 +82,13 @@ struct HomeView: View {
                 SettingsView(wake: wake, adjustOrbits: { orbitTunerAfterSettings = true })
             }
             .sheet(isPresented: $showOrbitTuner) { OrbitTuner() }
+            // Pinching is for looking at the tree, not for closing the book.
+            .fullScreenCover(isPresented: $openStory) { StoryDoor().storyZoom(storySpace).interactiveDismissDisabled() }
+            // It appears on its day, also when the app was open or away through the night.
+            .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged).receive(on: DispatchQueue.main)) { _ in
+                withAnimation(.easeInOut(duration: 1.2)) { storyIsOpen = StoryGate.isOpen() }
+            }
+            .onChange(of: scenePhase) { if scenePhase == .active { withAnimation(.easeInOut(duration: 1.2)) { storyIsOpen = StoryGate.isOpen() } } }
             .onChange(of: voice.phase) { old, new in
                 if old == .idle, new != .idle {
                     openLogs = false
@@ -85,6 +97,7 @@ struct HomeView: View {
                     openKeySetup = false
                     showSettings = false
                     showOrbitTuner = false
+                    openStory = false
                 }
             }
             .onChange(of: invite.code) { _, code in if code != nil { openKeySetup = true } }
@@ -112,6 +125,14 @@ struct HomeView: View {
                             .disabled(!network.isUp)
                             .grayscale(network.isUp ? 0 : 1)
                             .opacity(network.isUp ? 1 : 0.5)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if storyIsOpen, voice.voiceNote == nil {
+                        StoryEntrance(open: { openStory = true }, reading: openStory)
+                            .storySource(storySpace)
+                            .padding(.trailing, 20)
+                            .transition(.opacity)
                     }
                 }
                 .task(id: voice.phase) {
@@ -253,8 +274,6 @@ struct SettingsView: View {
     @State private var copiedBuild = false
     @ObservedObject private var memory: MemoryStore = .shared
     /// "-memory" opens Settings › Memory, for screenshots.
-    /// "-settings -story" opens Settings › Year Storybook, for screenshots.
-    @State private var openStory = ProcessInfo.processInfo.arguments.contains("-story")
     @State private var openMemory = ProcessInfo.processInfo.arguments.contains("-memory")
 
     var body: some View {
@@ -367,9 +386,6 @@ struct SettingsView: View {
                             .accessibilityIdentifier("settings-admin")
                     }
                     #if DEBUG
-                    // Not in TestFlight builds until the pages exist (docs/storybook.md).
-                    NavigationLink("Year Storybook") { StoryView() }
-                        .accessibilityIdentifier("settings-story")
                     Button("Developer") { showDeveloper = true }
                         .accessibilityIdentifier("settings-developer")
                     #endif
@@ -401,9 +417,6 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $showDeveloper) { AdvancedView(controller: wake) }
             .navigationDestination(isPresented: $openMemory) { MemoryView() }
-            #if DEBUG
-            .navigationDestination(isPresented: $openStory) { StoryView() }
-            #endif
         }
     }
 
