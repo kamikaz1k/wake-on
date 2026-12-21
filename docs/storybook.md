@@ -244,6 +244,13 @@ the lookup model directly, with the same tools, memory and chat history, instead
 voice call. No microphone, no spoken reply, and no per-minute voice cost. The chat view already
 exists (`ChatUI`). Calls and text chats should be resumable as each other.
 
+## To do
+
+- **The book goes back into its globe softly** (asked for 2026-12-21, put off): closing shrinks the
+  page as a hard-edged rectangle, which is all iOS's zoom can do. Wanted: a round opening with a
+  fading edge closing in on the globe, ending in its outline. Begun on the local branch
+  `story-passage` (`StoryPassage.swift`, not on GitHub), written but never built.
+
 ## Before it ships to testers
 
 Update the privacy policy and App Store privacy answers for photo access, and take the Debug
