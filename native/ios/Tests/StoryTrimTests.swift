@@ -141,7 +141,9 @@ final class StoryTrimTests: XCTestCase {
             var shot = try draw(renderer, book, globe, at: 10)
             let seen = mean(shot, x: (first.x - 0.02)...(first.x + 0.02), y: (first.y - 0.02)...(first.y + 0.02))
             XCTAssertGreaterThan(seen.y, max(seen.x, seen.z) + 70, "\(style): the photo shows through the crystal")
-            let fir = mean(shot, x: -0.3...0.3, y: (-Self.phone / 2 + 0.13)...(-Self.phone / 2 + 0.17))
+            // A dressed garland has ribbon or a bow in places, so: wherever along the top it's greenest.
+            let along = stride(from: -0.45, to: 0.44, by: 0.1).map { mean(shot, x: $0...($0 + 0.1), y: (-Self.phone / 2 + 0.13)...(-Self.phone / 2 + 0.17)) }
+            let fir = try XCTUnwrap(along.max { $0.y - $0.z < $1.y - $1.z })
             XCTAssertGreaterThan(fir.y, fir.z + 8, "\(style): fir across the top")
             XCTAssertGreaterThan(fir.x + fir.y + fir.z, 60, "\(style): and it's lit")
             guard saving else { continue }
@@ -254,7 +256,7 @@ final class StoryTrimTests: XCTestCase {
         var words = StoryWords()
         words.top = .bow
         XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: JSONEncoder().encode(words)).top, .bow)
-        XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: Data("{}".utf8)).top, .crystal, "a book from before has its star")
+        XCTAssertEqual(try JSONDecoder().decode(StoryWords.self, from: Data("{}".utf8)).top, .snowflake, "a book from before gets the one it starts with")
     }
 
     /// Nothing shimmers. A sixtieth of a second on, an ornament looks as it did, hanging still

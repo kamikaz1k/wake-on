@@ -129,7 +129,7 @@ struct StoryWords: Codable, Equatable {
     /// What some photos hang in, by photo, and what the rest do; nil is a mix.
     var ornaments: [String: OrnamentDesign] = [:]
     var allOrnaments: OrnamentDesign?
-    var top = TreeTop.crystal
+    var top = TreeTop.snowflake
 
     static let lines = [
         "The year began quietly, with you beside me.",
