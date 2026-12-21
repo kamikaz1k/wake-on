@@ -27,6 +27,8 @@ struct StoryEntrance: View {
     let open: () -> Void
     /// Read again when the book has been closed: it may have another photo or stand.
     let reading: Bool
+    /// What the book grows out of, and goes back into.
+    let space: Namespace.ID
     @State private var style = GlobeStyle.ormolu
     @State private var picture: UIImage?
 
@@ -34,14 +36,17 @@ struct StoryEntrance: View {
         Button(action: open) {
             StoryGlobePicture(style: style, picture: picture, snows: !reading)
                 .frame(width: 88)
-                .background {
-                    // Light of its own, so the stand doesn't sink into the night.
-                    RadialGradient(colors: [MemorySky.clearing.opacity(0.35), .clear], center: .center, startRadius: 0, endRadius: 95)
-                        .frame(width: 190, height: 190)
-                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .storySource(space)
+        .background {
+            // Light of its own, so the stand doesn't sink into the night. Not part of what the book
+            // goes back into: iOS cuts that off at the button's edges, and it showed as a square.
+            RadialGradient(colors: [MemorySky.clearing.opacity(0.35), .clear], center: .center, startRadius: 0, endRadius: 95)
+                .frame(width: 190, height: 190)
+                .allowsHitTesting(false)
+        }
         .accessibilityLabel("Year Storybook")
         .accessibilityHint("Your year in snow globes")
         .accessibilityIdentifier("home-story")

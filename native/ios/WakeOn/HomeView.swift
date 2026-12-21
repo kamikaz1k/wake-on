@@ -129,8 +129,7 @@ struct HomeView: View {
                 }
                 .overlay(alignment: .bottomTrailing) {
                     if storyIsOpen, voice.voiceNote == nil {
-                        StoryEntrance(open: { openStory = true }, reading: openStory)
-                            .storySource(storySpace)
+                        StoryEntrance(open: { openStory = true }, reading: openStory, space: storySpace)
                             .padding(.trailing, 20)
                             .transition(.opacity)
                     }
