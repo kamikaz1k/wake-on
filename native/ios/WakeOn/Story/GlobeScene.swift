@@ -139,7 +139,8 @@ final class GlobeScene {
     /// `inside`: what stands in the ball. `seen`: how far its photo has faded in. `words`: the
     /// plate's. `turn`: where the pages have turned the globe to.
     /// `along`: how far the book's camera has walked along the garland, in screen widths: the room passes behind.
-    func draw(_ inside: GlobeInside, seen: Double, words: MTLTexture?, turn: GlobeTurn, dt: Double, width: Int, height: Int, place: GlobePlace, along: Double = 0, into commands: MTLCommandBuffer) -> MTLTexture? {
+    /// `bare`: the room and the table without the globe.
+    func draw(_ inside: GlobeInside, seen: Double, words: MTLTexture?, turn: GlobeTurn, dt: Double, width: Int, height: Int, place: GlobePlace, along: Double = 0, bare: Bool = false, into commands: MTLCommandBuffer) -> MTLTexture? {
         guard resize(width, height, place), let targets else { return nil }
         if fresh, let encoder = commands.makeComputeCommandEncoder() {
             encoder.setComputePipelineState(kit.start)
@@ -204,13 +205,13 @@ final class GlobeScene {
         if let e = pass(nil, depth: shadowDepth, keepDepth: true) {
             e.setRenderPipelineState(kit.pipeline("globeShadowVertex", nil, .invalid, depth: true))
             e.setDepthStencilState(kit.solid)
-            base(e, view, GlobePass(mirror: 0, lod: 0), words, shade: false)
+            if !bare { base(e, view, GlobePass(mirror: 0, lod: 0), words, shade: false) }
             e.endEncoding()
         }
         // What the table mirrors.
         let shiny = design.info.table.spec > 0.01
         if let e = pass(targets.mirror, depth: targets.mirrorDepth, load: .clear) {
-            if shiny {
+            if shiny, !bare {
                 e.setDepthStencilState(kit.solid)
                 e.setRenderPipelineState(kit.pipeline("globeBaseVertex", "globeBase", hdr, depth: true))
                 base(e, view, GlobePass(mirror: 1, lod: 1), words, shade: true)
@@ -269,17 +270,19 @@ final class GlobeScene {
             e.setFragmentBytes(view.rows, length: view.rows.count * 16, index: 0)
             e.setFragmentTextures([design.room, shadowDepth, targets.mirror, design.caustic], range: 0..<4)
             e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-            e.setRenderPipelineState(kit.pipeline("globeBaseVertex", "globeBase", hdr, depth: true, samples: n))
-            base(e, view, GlobePass(mirror: 0, lod: 0), words, shade: true)
-            e.setScissorRect(view.rect(mirror: false, width, height))
-            glass(e, view, inside, "globeGlassIn", GlobePass(mirror: 0, lod: 0), .over, samples: n)
-            e.setDepthStencilState(kit.through)
-            e.setRenderPipelineState(kit.pipeline("globeFlakeVertex", "globeFlake", hdr, depth: true, samples: n, blend: .cover))
-            e.setVertexBytes(view.rows, length: view.rows.count * 16, index: 0)
-            e.setVertexBuffer(flakes, offset: 0, index: 1)
-            e.setVertexTextures([design.room, snow[2], inside.top] + view.layers, range: 0..<8)
-            e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: quality.flakes)
-            glass(e, view, inside, "globeGlassOut", GlobePass(mirror: 0, lod: 0), .add, samples: n)
+            if !bare {
+                e.setRenderPipelineState(kit.pipeline("globeBaseVertex", "globeBase", hdr, depth: true, samples: n))
+                base(e, view, GlobePass(mirror: 0, lod: 0), words, shade: true)
+                e.setScissorRect(view.rect(mirror: false, width, height))
+                glass(e, view, inside, "globeGlassIn", GlobePass(mirror: 0, lod: 0), .over, samples: n)
+                e.setDepthStencilState(kit.through)
+                e.setRenderPipelineState(kit.pipeline("globeFlakeVertex", "globeFlake", hdr, depth: true, samples: n, blend: .cover))
+                e.setVertexBytes(view.rows, length: view.rows.count * 16, index: 0)
+                e.setVertexBuffer(flakes, offset: 0, index: 1)
+                e.setVertexTextures([design.room, snow[2], inside.top] + view.layers, range: 0..<8)
+                e.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: quality.flakes)
+                glass(e, view, inside, "globeGlassOut", GlobePass(mirror: 0, lod: 0), .add, samples: n)
+            }
             e.endEncoding()
         }
         // Light spilling over on the lens, then the film's response.

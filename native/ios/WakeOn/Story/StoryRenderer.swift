@@ -172,7 +172,7 @@ final class StoryRenderer {
         let scale = film != nil ? 1 : air != nil ? min(pace.detail, 0.5) : calm ? min(pace.detail, 0.6) : pace.detail
         let inside = standing.flatMap { standing in photo.map { living($0, standing.inside, moves: stage.book.moves, dt: dt, film: film != nil, into: commands) } }
         guard let texture = globe.draw(inside ?? empty, seen: seen, words: engravings[words], turn: moment.turn, dt: dt,
-                                       width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, along: moment.along, into: commands) else { return }
+                                       width: Int(size.width * scale), height: Int(size.height * scale), place: moment.place, along: moment.along, bare: stage.bare, into: commands) else { return }
         pictures["globe"] = Picture(texture: texture, since: film == nil ? sceneSince : -.infinity)
         if film == nil {
             commands.addCompletedHandler { [weak self] buffer in
@@ -291,6 +291,8 @@ final class StoryRenderer {
 
     /// Gets a photo ready to stand in the globe.
     private func stand(_ id: String, in book: StoryBook) async {
+        // A globe that's still empty. Looking for its photo would have iOS ask for the library.
+        guard !id.isEmpty else { missing.insert(id); return }
         if book.style != .classic {
             if asked.insert("inside-\(id)").inserted {
                 if let kit, let globe = await StoryArt.globe(id, behind: true) {

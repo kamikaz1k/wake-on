@@ -11,16 +11,37 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
   (`StoryRenderer.keepsake`, cut out by `StoryKeepsake`, kept on the phone). The pictures without a
   photo are `Assets.xcassets/Globes`, made by `StoryTrimTests.testGlobePictures` and
   `scripts/globes/cutout.swift`. On iOS 18 the book grows out of it.
-- **The first time** (`StoryWelcome`): what it is and one button, then progress, then Open the Book.
-  After that the globe opens the book straight away, and new photos are looked for behind it.
+- **The first time**: the same scene with nothing in the globe yet (`StoryBook.empty`), and one
+  button. As the photos are looked through, a bead lights for every month (`StoryScanner.reached`)
+  and four of the photos found are let down on their threads (`glimpses`). Then Open the Book: snow
+  whirls up and the cover's photo is there. After that the globe opens the book straight away, and
+  new photos are looked for behind it. iOS asks for the library only after the button is tapped.
+- **The controls are glass** over the live scene (`StoryGlass`): Liquid Glass from iOS 26, frosted
+  before. Three buttons at the bottom: put the book away, Edit, send. Chosen by the user from two
+  worked-out designs (the other was a wooden drawer) on 2026-12-21. Behind bright rooms the glass is
+  darker (`storyBright`), so white can be read on it.
+- **The beads** (`StoryBeads`): one for every page, cover to tree. Slide along them to go anywhere;
+  the page's name shows over the finger. They stay where they are whatever else is open, and light
+  up one by one while photos are found or the video is made.
+- **Edit is one drawer** (`StoryDrawer`) with four tabs, frost in its corners, and the scene moved up
+  above it. *Photos*: the month's, or the whole year's for the cover, as in the Photos app; the one
+  tapped is in the globe at once. *Ornaments*: this one, this page or all year; on the last page the
+  tree's top as well. *Globe*: the five, and whether Live Photos move. *Words*: every line beside
+  its photo.
+- **Everything shows at once and can be undone** (`StoryEditor`), one change at a time. Going
+  through a month's photos doesn't add up: each takes the place of the one that was there at first,
+  and the other ornaments stay as they are.
 - **Tapping plays, holding changes**, so showing the book to someone never opens an editor. Tap an
-  ornament to trade it with the globe's photo, tap elsewhere for snow. Hold the globe for another
-  photo, an ornament for what it hangs in, the words to write them. The Edit menu has the same, for
-  this page and for the whole book.
-- **Trying photos on** works for every month and the cover alike (`StoryCoverView`): they show in
-  the globe, and nothing changes until Use. The new photo takes the old one's place and the other
-  ornaments stay as they are (`StoryWords.follow`).
-- **The button in the middle** says which page it is and goes to any other.
+  ornament to trade it with the globe's photo, tap elsewhere for snow. Hold the globe for its photo,
+  an ornament for what it hangs in, the words to write them, the stand for another globe. With the
+  Ornaments tab open, a tap picks which ornament it's about.
+- **Words are written where they stand** (`StoryPen`), in the same letters, with the scene moved up
+  clear of the keyboard. Say what happened that month and Suggest offers up to three lines, written
+  on the phone (`StoryDesk`, `StoryWriter`; needs Apple Intelligence). A month left empty gets its
+  usual line back.
+- **Sending** (`StoryGift`): the globe makes way for a gift box while the video is made; tap the box
+  to watch it, Send to share it. The table under it is the live one, drawn without its globe
+  (`GlobeScene.draw(bare:)`). The box is our own render, `Assets.xcassets/Globes/GiftBox`.
 - **Three tips** (TipKit, `StoryTips`) say this once, one at a time, over the stand.
 
 ## The book
@@ -40,8 +61,7 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
 1. **Photo scan (built).** `StoryScanner` reads the photo library, `StoryVision` looks at each
    photo on the phone, `StoryPicker` groups them into moments and picks five a month. Nothing is
    uploaded, and photos that exist only in iCloud are skipped rather than downloaded.
-   Tapping a pick swipes through every photo of its month, or shows them as a grid; any of them
-   can take its place, and the user's choices survive new scans.
+   Any photo of the month can take a pick's place, and the user's choices survive new scans.
 2. **Who it's about (skipped for now).** Scoring faces was enough to find the right person, since
    most of the library is family (user, 2026-12-19). If needed later: iOS doesn't give apps the
    names in the People album, so it would be learned from a few tapped examples.
@@ -50,7 +70,7 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
    garland, the camera going from globe to globe. `StoryArt` crops photos round faces and cuts people
    out (`VNGenerateForegroundInstanceMaskRequest`). Tapping an ornament
    puts that photo in the globe; tapping elsewhere or shaking the phone makes it snow.
-   **Globe styles (built):** Edit › Globe Style… changes the globe: Gold (the default),
+   **Globe styles (built):** Edit › Globe changes the globe: Gold (the default),
    Walnut, Blue Enamel, Porcelain, or Winter Hills, the painted one above. The choice is saved with
    the words and used in the video. The four ornate ones are one real globe on a table
    (`GlobeScene`): 16,384 flakes (40,960 in the video) in a liquid that lags the glass, settling on
@@ -92,12 +112,11 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
    most 9 s (a photo that won't come from iCloud fades in later). Reduce Motion gets a short fade
    of the fog alone. `story_open` and `story_clear` in the app log say how long it took and the
    slowest frame.
-   **Cover photo (built):** any photo of the year can be in the cover's globe (`StoryCoverView`),
-   by holding the globe or from Edit › Photo…. Both open the grid under the book's
-   own globe, which tries on each photo that's tapped; Use keeps it, Cancel or a swipe down doesn't.
+   **Cover photo (built):** any photo of the year can be in the cover's globe,
+   by holding the globe or from Edit › Photos. Both open the grid under the book's own globe.
    The globe rests while the grid scrolls, and `StoryLibrary` looks photos up off the main thread.
-   While the grid is up the globe is drawn at 0.6 detail or less, the sheet is solid (blurring a
-   moving globe costs more than the globe), and no Live Photo is prepared until one has been looked
+   While the grid is up the globe is drawn at 0.6 detail or less, at 30 frames a second while it
+   scrolls, and no Live Photo is prepared until one has been looked
    at for 1.2 s. `story_scroll frames= late=` in the log counts the frames missed while scrolling.
    **Live Photos (built):** one that's in an ornate globe moves (`StoryClip`). The photo shows
    first; then its video is fetched, held steady against the photo, trimmed to the part where the
@@ -112,12 +131,12 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
    That's kept as a small video in Caches (three squares side by side: what's behind the people, the
    people, their outline), so it's worked out once. `StoryClipPlayer` decodes it a few frames ahead
    into the card's and the cut-out's textures, and moves the outline snow lies on. The film plays
-   them too. The page in view comes first, then its neighbours. Off in Edit › Live Photos
-   Move, and with Reduce Motion. Winter Hills keeps stills. A photo cropped after it was taken, a
+   them too. The page in view comes first, then its neighbours. Off in Edit › Globe ›
+   Live Photos move, and with Reduce Motion. Winter Hills keeps stills. A photo cropped after it was taken, a
    phone that moved too much, or people lost in many frames: it stays still (`story_clip failed`).
    **Which design (built):** a new book mixes all five on every page. Hold an ornament, or use
-   Edit › Ornaments…, to change that one, its month or the whole book
-   (`StoryOrnamentsView`). Mixed is offered for a month or the book. The choice is kept by
+   Edit › Ornaments, to change that one, its month or the whole book
+   (`StoryOrnamentsTray`). Mixed is offered for a month or the book. The choice is kept by
    photo (`StoryWords.ornaments`, `allOrnaments`), so it goes with the photo to the cover and the tree.
    **Trim (built):** the garland, the tree's page and the ornaments are made ahead of time by
    `native/ios/scripts/trim/trim.sh` into `Resources/Globes/trim.globe` (4.3 MB), and loaded by

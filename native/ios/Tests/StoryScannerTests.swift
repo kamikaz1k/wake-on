@@ -35,7 +35,12 @@ final class StoryScannerTests: XCTestCase {
         let again = StoryScanner(folder: folder)
         await again.restore()
         XCTAssertEqual(again.months, scanner.months)
-        XCTAssertEqual(again.swap(saved[8])?.id, "p5")
+        // Taking it back brings back what was there, now and next time.
+        again.choice = StoryScanner.Choices(rejected: [], chosen: [])
+        XCTAssertEqual(again.months[5].picks.map(\.id), ["p0", "p1", "p2", "p3", "p4"])
+        let third = StoryScanner(folder: folder)
+        await third.restore()
+        XCTAssertEqual(third.months, again.months)
     }
 
     func testNothingSavedWaitsForTheFirstScan() async throws {

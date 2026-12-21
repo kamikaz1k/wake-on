@@ -58,6 +58,10 @@ struct StoryStage {
     let height: Double
     /// The ornament on its way into the globe, or out of it.
     var flight: Flight?
+    /// Without the globe: something else stands in its place.
+    var bare = false
+    /// How far above its place an ornament still is, by photo, in screen widths, as it's hung up.
+    var above: [String: Double] = [:]
 
     static let spacing = 1.15
     static let globe = (x: 0.0, y: 0.15, r: 0.35)
@@ -93,8 +97,8 @@ struct StoryStage {
             Flight(page: page, ornament: ornament, away: 1 - ease((s - 0.1) / 1.15), alpha: ease((s - 0.1) / 0.35), mist: 1 - ease((s - 0.15) / 1.1))
         }
     }
-    /// The text sits on the snow, not at the bottom of a tall phone.
-    private var textY: Double { min((0.635 + half) / 2, 0.80) }
+    /// The text sits on the snow, not at the bottom of a tall phone, where the beads and buttons are.
+    var textY: Double { half < 1 ? (0.635 + half) / 2 : 0.74 }
 
     struct Palette { var top: SIMD3<Float>, low: SIMD3<Float> }
     static func rgb(_ hex: UInt32) -> SIMD3<Float> {
@@ -167,6 +171,7 @@ struct StoryStage {
         if page < book.count - 1 {
             let ball = place(at: Double(page))
             if hypot(point.x - ball.x, point.y - ball.y) < ball.r { return .globe }
+            if abs(point.x) < 0.36, point.y > ball.y, point.y < 0.60 { return .stand }
         }
         return abs(point.x) < 0.46 && abs(point.y - textY) < 0.08 ? .words : nil
     }
@@ -273,9 +278,9 @@ struct StoryStage {
         guard let page else { return }
         for (i, ornament) in ornaments(of: page).enumerated().sorted(by: { $0.element.distance > $1.element.distance }) where ornament.behind == behind {
             if let flight, flight.page == index, flight.ornament == i { continue }
-            let px = Self.across(x, ornament.distance) + ornament.x
-            thread(from: (px, ornament.hook), to: (px, ornament.y - ornament.r * Self.eye(book.design(ornament.photo))), blur: ornament.blur * ornament.r * Self.reach, into: &out)
-            bauble(ornament.photo, px, ornament.y, ornament.r, t: t, shown: shown, into: &out, blur: ornament.blur)
+            let px = Self.across(x, ornament.distance) + ornament.x, up = above[ornament.photo] ?? 0, y = ornament.y - up
+            thread(from: (px, ornament.hook - up), to: (px, y - ornament.r * Self.eye(book.design(ornament.photo))), blur: ornament.blur * ornament.r * Self.reach, into: &out)
+            bauble(ornament.photo, px, y, ornament.r, t: t, shown: shown, into: &out, blur: ornament.blur)
         }
     }
 
@@ -544,6 +549,7 @@ struct StoryStage {
 
     private func snowGlobe(_ x: Double, y: Double, r: Double, photo: String, month: Int, plate: String, t: Double, stir: Double,
                            shown: (String) -> Double, into out: inout [StoryDraw]) {
+        guard !bare else { return }
         let clip = SIMD4(Float(x), Float(y), Float(r * 0.985), 0), palette = Self.palettes[month - 1]
         let bottom = y + r * 1.12
         out.append(sprite(.shadow, x, bottom + r * 0.17, r * 1.12, r * 0.17, alpha: 0.55, color: Self.rgb(0x24406E)))

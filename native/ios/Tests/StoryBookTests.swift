@@ -56,12 +56,87 @@ final class StoryBookTests: XCTestCase {
         XCTAssertEqual(none, words)
     }
 
-    func testAPhotoIsTriedInAMonthsGlobe() {
-        let book = StoryBook(months: months(), words: StoryWords()), page = book.pages[4]
-        XCTAssertEqual(book.trying("another", on: page).pages[4].photos, ["another"] + page.photos.dropFirst())
-        XCTAssertEqual(Set(book.trying(page.photos[2], on: page).pages[4].photos), Set(page.photos), "one on the page trades places")
-        XCTAssertEqual(book.trying(page.photos[2], on: page).pages[4].main, page.photos[2])
-        XCTAssertEqual(book.trying("another", on: page).pages[5], book.pages[5])
+    /// A scanner with nine photos in every month, best first.
+    @MainActor private func editor(_ photosPerMonth: Int = 9) async throws -> StoryEditor {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let photos = StoryPicker.months(endingAt: Date()).enumerated().flatMap { m, start in
+            (0..<photosPerMonth).map { StoryPhoto(id: "m\(m)p\($0)", date: start.addingTimeInterval(Double($0) * 40_000), look: 1 - Double($0) / 20) }
+        }
+        try PropertyListEncoder().encode(photos).write(to: folder.appendingPathComponent("photos.plist"))
+        let scanner = StoryScanner(folder: folder)
+        await scanner.restore()
+        return StoryEditor(words: StoryWords(), scanner: scanner)
+    }
+
+    /// Tapping through a month's photos: each takes the first one's place, and nothing else moves.
+    @MainActor func testPhotosAreGoneThroughInAMonthsGlobe() async throws {
+        let editor = try await editor(), first = editor.book, page = first.pages[4]
+        XCTAssertEqual(page.photos.count, 5)
+        editor.put("m4p7", on: page)
+        XCTAssertEqual(editor.book.pages[4].photos, ["m4p7"] + page.photos.dropFirst())
+        editor.put("m4p8", on: page)
+        XCTAssertEqual(editor.book.pages[4].photos, ["m4p8"] + page.photos.dropFirst(), "the one tried before is gone again")
+        editor.put(page.photos[2], on: page)
+        XCTAssertEqual(editor.book.pages[4].main, page.photos[2])
+        XCTAssertEqual(Set(editor.book.pages[4].photos), Set(page.photos), "one on the page trades places")
+        XCTAssertEqual(editor.book.pages[5], first.pages[5])
+        // What they hang in stays too.
+        XCTAssertEqual(page.photos.map(editor.book.design), page.photos.map(first.design))
+        // Back one at a time, all the way.
+        editor.undo()
+        XCTAssertEqual(editor.book.pages[4].main, "m4p8")
+        editor.undo()
+        XCTAssertEqual(editor.book.pages[4].main, "m4p7")
+        editor.undo()
+        XCTAssertEqual(editor.book, first)
+        XCTAssertFalse(editor.canUndo)
+        // Once settled, the next is chosen on top of it.
+        editor.put("m4p7", on: page)
+        editor.settle()
+        editor.put(page.photos[1], on: editor.book.pages[4])
+        XCTAssertEqual(Set(editor.book.pages[4].photos), Set(["m4p7"] + page.photos.dropFirst()))
+    }
+
+    /// The view hears of the new months as well; by then the words have gone along.
+    @MainActor func testChangesAreFollowedOnce() async throws {
+        let editor = try await editor(), before = editor.scanner.months, page = editor.book.pages[2]
+        editor.put("m2p8", on: page)
+        let words = editor.words
+        editor.follow(from: before, to: editor.scanner.months)
+        XCTAssertEqual(editor.words, words)
+        let changed = editor.scanner.months
+        editor.undo()
+        editor.follow(from: changed, to: editor.scanner.months)
+        XCTAssertEqual(editor.words, StoryWords())
+    }
+
+    @MainActor func testAPhotoJoinsAMonthWithRoom() async throws {
+        let editor = try await editor(3), page = editor.book.pages[6]
+        // Three photos, all on the page; one taken out leaves room.
+        editor.scanner.choice = StoryScanner.Choices(rejected: [page.photos[2]], chosen: [])
+        let two = editor.book.pages[6]
+        XCTAssertEqual(two.photos.count, 2)
+        editor.put(page.photos[2], on: two)
+        XCTAssertEqual(editor.book.pages[6].main, page.photos[2])
+        XCTAssertEqual(Set(editor.book.pages[6].photos), Set(page.photos), "nothing had to go")
+    }
+
+    @MainActor func testWordsAndLooksCanBeTakenBack() async throws {
+        let editor = try await editor()
+        editor.change { $0.style = .palace }
+        editor.change { $0.style = .palace }
+        editor.change { $0.hangAll(in: .crystal) }
+        editor.remember()
+        for letter in "Hi" { editor.words.title += String(letter) }
+        editor.undo()
+        XCTAssertEqual(editor.words.title, "Our Year")
+        editor.undo()
+        XCTAssertNil(editor.words.allOrnaments)
+        editor.undo()
+        XCTAssertEqual(editor.words, StoryWords(), "choosing the same again isn't a change")
+        XCTAssertFalse(editor.canUndo)
     }
 
     /// Christmas Eve by the phone's own clock; the owner's builds have it already.
@@ -81,6 +156,34 @@ final class StoryBookTests: XCTestCase {
         }
     }
 
+    /// Before there's a book: a globe with nothing in it, and what's been found hanging by it.
+    func testTheFirstScreensGlobeIsEmpty() {
+        let book = StoryBook.empty(StoryWords(), hanging: ["one", "two"])
+        XCTAssertTrue(book.pages.isEmpty)
+        XCTAssertEqual(book.cover, ["", "one", "two"])
+        XCTAssertNotEqual(book.design("one"), book.design("two"))
+        XCTAssertNotNil(StoryStage(book: book, height: 2868.0 / 1320).moment(at: 0), "the globe is there")
+    }
+
+    /// The box stands where the globe stood, so neither globe nor its glass is drawn.
+    func testTheTableIsBareForTheGift() {
+        for style in GlobeStyle.allCases {
+            var words = StoryWords()
+            words.style = style
+            let book = StoryBook(months: months(), words: words)
+            func count(_ bare: Bool) -> Int { StoryStage(book: book, height: 2868.0 / 1320, bare: bare).draws(at: 3, t: 0, stir: 0, sinceEnd: 0) { _ in 1 }.count }
+            if style == .classic { XCTAssertLessThan(count(true), count(false)) } else { XCTAssertLessThanOrEqual(count(true), count(false)) }
+        }
+    }
+
+    /// The words stay clear of the beads and of the stand, on every phone.
+    func testWhereTheWordsAre() {
+        for (width, height) in [(440.0, 956.0), (402, 874), (390, 844), (375, 667)] {
+            let y = StoryStage(book: StoryBook(months: months(), words: StoryWords()), height: height / width).textY
+            XCTAssertGreaterThan(y, 0.63); XCTAssertLessThanOrEqual(y, height / width / 2 - 0.1)
+        }
+    }
+
     /// Holding the globe or the words changes them; beside them there's nothing to hold.
     func testWhatCanBeHeld() {
         for style in GlobeStyle.allCases {
@@ -90,11 +193,12 @@ final class StoryBookTests: XCTestCase {
             for page in [0, 5] {
                 let ball = stage.place(at: Double(page))
                 XCTAssertEqual(stage.part(at: (ball.x, ball.y), page: page), .globe, "\(style)")
-                XCTAssertEqual(stage.part(at: (0, 0.80), page: page), .words, "\(style)")
+                XCTAssertEqual(stage.part(at: (0, 0.74), page: page), .words, "\(style)")
+                XCTAssertEqual(stage.part(at: (0, 0.58), page: page), .stand, "\(style)")
                 XCTAssertNil(stage.part(at: (0.47, 0.5), page: page), "\(style)")
             }
             XCTAssertNil(stage.part(at: (0, 0.1), page: book.count - 1), "the tree isn't a globe")
-            XCTAssertEqual(stage.part(at: (0, 0.80), page: book.count - 1), .words)
+            XCTAssertEqual(stage.part(at: (0, 0.74), page: book.count - 1), .words)
         }
     }
 

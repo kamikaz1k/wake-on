@@ -99,11 +99,12 @@ struct StoryBook: Equatable {
         designs = mixed.reduce(into: [:]) { $0[$1.key] = words.ornaments[$1.key] ?? words.allOrnaments ?? $1.value }
     }
 
-    /// The book with another photo in a month's globe, to see it there. One that hangs on the page trades places.
-    func trying(_ photo: String, on page: StoryPage) -> StoryBook {
-        guard let i = pages.firstIndex(where: { $0.start == page.start }) else { return self }
-        var book = self
-        if let hung = book.pages[i].photos.firstIndex(of: photo) { book.pages[i].photos.swapAt(0, hung) } else { book.pages[i].photos[0] = photo }
+    /// A cover whose globe is still empty, with what's been found so far hanging by it.
+    static func empty(_ words: StoryWords, hanging photos: [String]) -> StoryBook {
+        var book = StoryBook(months: [], words: words)
+        // Never a photo's name: nothing stands in the globe.
+        book.cover = [""] + photos
+        for (i, photo) in photos.enumerated() { book.designs[photo] = OrnamentDesign.allCases[(i + 1) % OrnamentDesign.allCases.count] }
         return book
     }
 

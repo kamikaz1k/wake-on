@@ -21,7 +21,7 @@ enum StoryTips {
     struct Change: Tip {
         @Parameter static var ready: Bool = false
         var title: Text { Text("Hold Anything to Change It") }
-        var message: Text? { Text("The photo in the globe, an ornament, or the words.") }
+        var message: Text? { Text("The globe, its stand, an ornament, or the words. It’s all under Edit too.") }
         var image: Image? { Image(systemName: "hand.point.up.left") }
         var rules: [Rule] { #Rule(Self.$ready) { $0 } }
     }
@@ -51,7 +51,7 @@ struct StoryTipsView: View {
             TipView(StoryTips.change)
         }
         .padding(.horizontal)
-        .padding(.bottom, 142)
+        .padding(.bottom, 206)
         .onChange(of: ready, initial: true) { if ready { StoryTips.Turn.ready = true } }
         .task { for await status in StoryTips.turn.statusUpdates { if case .invalidated = status { StoryTips.Play.ready = true } } }
         .task { for await status in StoryTips.play.statusUpdates { if case .invalidated = status { StoryTips.Change.ready = true } } }

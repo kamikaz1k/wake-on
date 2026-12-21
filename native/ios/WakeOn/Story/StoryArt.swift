@@ -208,41 +208,53 @@ enum StoryArt {
 
     // MARK: Words
 
-    private static func font(_ size: CGFloat, script: Bool) -> UIFont {
+    static func font(_ size: CGFloat, script: Bool) -> UIFont {
         if script, let font = UIFont(name: "SnellRoundhand-Bold", size: size) { return font }
         let base = UIFont.systemFont(ofSize: size, weight: .medium).fontDescriptor
         return UIFont(descriptor: base.withDesign(.serif)?.withSymbolicTraits(.traitItalic) ?? base, size: size)
     }
 
-    private static func words(_ parts: [(text: String, size: CGFloat, script: Bool)], width: Int, height: Int, color: UIColor, lines: CGFloat = 1.12) -> CGImage? {
+    typealias Part = (text: String, size: CGFloat, script: Bool)
+    /// How parts of text fit in a box: how much smaller, and as narrow as they can be without
+    /// another line, so no word is left alone on the last one.
+    static func fit(_ parts: [Part], in size: CGSize, color: UIColor = ink, lines: CGFloat = 1.12) -> (text: NSAttributedString, scale: CGFloat, width: CGFloat, height: CGFloat) {
+        var scale: CGFloat = 1, text = NSMutableAttributedString(), box = CGRect.zero
+        func height(_ width: CGFloat) -> CGRect { text.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil) }
+        while true {
+            text = NSMutableAttributedString()
+            for (i, part) in parts.enumerated() where !part.text.isEmpty {
+                let style = NSMutableParagraphStyle()
+                style.alignment = .center
+                style.lineHeightMultiple = part.script ? 1 : lines
+                text.append(NSAttributedString(string: part.text + (i < parts.count - 1 ? "\n" : ""),
+                                               attributes: [.font: font(part.size * scale, script: part.script), .foregroundColor: color, .paragraphStyle: style]))
+            }
+            box = height(size.width)
+            guard box.height > size.height, scale > 0.2 else { break }
+            scale *= 0.94
+        }
+        var width = size.width
+        while width > 200, height(width - 20).height <= box.height + 1 { width -= 20 }
+        return (text, scale, width, box.height)
+    }
+
+    private static func words(_ parts: [Part], width: Int, height: Int, color: UIColor) -> CGImage? {
         let size = CGSize(width: width, height: height), format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
         format.preferredRange = .standard
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            // Smaller until it fits.
-            var scale: CGFloat = 1, text = NSMutableAttributedString(), box = CGRect.zero
-            repeat {
-                text = NSMutableAttributedString()
-                for (i, part) in parts.enumerated() where !part.text.isEmpty {
-                    let style = NSMutableParagraphStyle()
-                    style.alignment = .center
-                    style.lineHeightMultiple = part.script ? 1 : lines
-                    text.append(NSAttributedString(string: part.text + (i < parts.count - 1 ? "\n" : ""),
-                                                   attributes: [.font: font(part.size * scale, script: part.script), .foregroundColor: color, .paragraphStyle: style]))
-                }
-                box = text.boundingRect(with: CGSize(width: size.width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
-                scale *= 0.94
-            } while box.height > size.height && scale > 0.2
-            // As narrow as it can be without another line, so no word is left alone on the last one.
-            var width = size.width
-            while width > 200, text.boundingRect(with: CGSize(width: width - 20, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading],
-                                                 context: nil).height <= box.height + 1 { width -= 20 }
-            text.draw(with: CGRect(x: (size.width - width) / 2, y: (size.height - box.height) / 2, width: width, height: box.height + 4), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+            let fit = fit(parts, in: size, color: color)
+            fit.text.draw(with: CGRect(x: (size.width - fit.width) / 2, y: (size.height - fit.height) / 2, width: fit.width, height: fit.height + 4), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         }.cgImage
     }
 
-    private static let wide = 1200, high = Int(1200 * textShape)
+    /// What a page's words are made of, on a card `wide` by `high`.
+    static func parts(_ book: StoryBook, page: Int) -> [Part] {
+        page == 0 ? [(book.title, 150, true), (book.dedication, 48, false)] : page == book.count - 1 ? [(book.letter, 50, false)] : [(book.pages[page - 1].line, 62, false)]
+    }
+
+    static let wide = 1200, high = Int(1200 * textShape)
     static func line(_ text: String) -> CGImage? { words([(text, 62, false)], width: wide, height: high, color: ink) }
     static func letter(_ text: String) -> CGImage? { words([(text, 50, false)], width: wide, height: high, color: ink) }
     static func cover(_ book: StoryBook) -> CGImage? { words([(book.title, 150, true), (book.dedication, 48, false)], width: wide, height: high, color: ink) }

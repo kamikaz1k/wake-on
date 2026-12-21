@@ -95,18 +95,21 @@ final class StoryScanner: ObservableObject {
 
     func stop() { task?.cancel() }
 
-    /// Takes a photo out; the month's next best comes in and is returned (nil when there's none).
-    @discardableResult
-    func swap(_ photo: StoryPhoto) -> StoryPhoto? {
-        guard let m = months.firstIndex(where: { $0.candidates.contains { $0.id == photo.id } }) else { return nil }
-        rejected.insert(photo.id)
-        chosen.remove(photo.id)
-        saveChoices()
-        let before = Set(months[m].picks.map(\.id))
-        months[m].candidates.removeAll { $0.id == photo.id }
-        let new = months[m].picks.first { !before.contains($0.id) }
-        VoiceSessionController.appLog("story_swap replaced=\(new != nil) left=\(months[m].candidates.count)")
-        return new
+    /// What the user chose and took out. Setting it brings back the book as it was then.
+    struct Choices: Equatable { var rejected: Set<String>, chosen: Set<String> }
+    var choice: Choices {
+        get { Choices(rejected: rejected, chosen: chosen) }
+        set {
+            let changed = rejected.symmetricDifference(newValue.rejected).union(chosen.symmetricDifference(newValue.chosen))
+            guard !changed.isEmpty else { return }
+            (rejected, chosen) = (newValue.rejected, newValue.chosen)
+            saveChoices()
+            // Only the months it's about: ranking a whole year takes a while.
+            let about = changed.compactMap { photos[$0] }
+            for m in months.indices where about.contains(where: months[m].contains) {
+                months[m] = StoryPicker.month(months[m].start, photos: all(in: months[m]), rejected: rejected, chosen: chosen)
+            }
+        }
     }
 
     /// Puts a photo the user chose in the book, in place of `old` if given.
@@ -136,14 +139,22 @@ final class StoryScanner: ObservableObject {
 
     private var seen: [StoryPhoto] { photos.values.filter { visible?.contains($0.id) ?? true } }
 
-    func undoChanges() {
-        rejected = []
-        chosen = []
-        saveChoices()
-        pick()
-    }
+    /// While it looks: the last month it has been through, and a good photo now and then on the way.
+    @Published private(set) var reached: Date?
+    @Published private(set) var glimpses: [String] = []
 
-    var hasChanges: Bool { !rejected.isEmpty || !chosen.isEmpty }
+    /// The months go by in order. Every third with photos leaves one of its best behind, four in all.
+    private func pass(_ date: Date) {
+        let month = Calendar.current.dateInterval(of: .month, for: date)?.start
+        guard let month, month > reached ?? .distantPast else { return }
+        let before = StoryPicker.months(endingAt: Date()).filter { $0 >= (reached ?? .distantPast) && $0 < month }
+        reached = month
+        for start in before where glimpses.count < 4 {
+            let place = StoryPicker.months(endingAt: Date()).firstIndex(of: start) ?? 0
+            guard place / 3 >= glimpses.count, let best = photos.values.filter({ !$0.utility && Calendar.current.isDate($0.date, equalTo: start, toGranularity: .month) }).max(by: { $0.score < $1.score }) else { continue }
+            glimpses.append(best.id)
+        }
+    }
 
     private func scan() async {
         let access = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
@@ -167,6 +178,7 @@ final class StoryScanner: ObservableObject {
                 photos[id]?.longitude = asset.location?.coordinate.longitude
             }
         }
+        (reached, glimpses) = (nil, [])
         var done = assets.count - new.count, unread = 0, imageMs = 0.0, visionMs = 0.0
         if !new.isEmpty { state = .scanning(done: done, total: assets.count) }
         await withTaskGroup(of: Look.self) { group in
@@ -181,6 +193,7 @@ final class StoryScanner: ObservableObject {
                 visionMs += look.visionMs
                 if let photo = look.photo { photos[photo.id] = photo } else { unread += 1 }
                 done += 1
+                if let date = look.photo?.date { pass(date) }
                 if done % 5 == 0 { state = .scanning(done: done, total: assets.count) }
                 if done % 200 == 0 { savePhotos() }
                 next()

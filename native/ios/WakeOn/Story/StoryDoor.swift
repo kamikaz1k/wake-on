@@ -132,26 +132,25 @@ enum StoryKeepsake {
 /// Behind the little globe: the book, or how it's made while there isn't one yet.
 struct StoryDoor: View {
     @ObservedObject private var scanner = StoryScanner.shared
-    private enum Step { case looking, welcome, book }
-    @State private var step = Step.looking
-
-    private var made: Bool { scanner.months.contains { !$0.picks.isEmpty } }
+    /// Whether there's a book; nil until that's known.
+    @State private var made: Bool?
 
     var body: some View {
         ZStack {
             StoryStorm.sky.ignoresSafeArea()
-            switch step {
-            case .looking: EmptyView()
-            case .welcome: StoryWelcome(made: made) { step = .book }.transition(.opacity)
-            case .book: StoryBookView(months: scanner.months)
-            }
+            if let made { StoryBookView(made: made) }
         }
-        .animation(.easeInOut(duration: 0.5), value: step)
         .task {
-            guard step == .looking else { return }
-            step = await scanner.enter() ? .book : .welcome
+            guard made == nil else { return }
+            var there = await scanner.enter()
             #if DEBUG
-            if ProcessInfo.processInfo.arguments.contains("-story-scan") { scanner.start() }
+            // `-story-new`: as if there were none.
+            let args = ProcessInfo.processInfo.arguments
+            if args.contains("-story-new") { there = false }
+            #endif
+            made = there
+            #if DEBUG
+            if args.contains("-story-scan") { scanner.start() }
             #endif
         }
         // Looking through a year of photos takes minutes, and stops when the phone locks.
@@ -160,95 +159,6 @@ struct StoryDoor: View {
     }
 
     private var scanning: Bool { if case .scanning = scanner.state { true } else { false } }
-}
-
-/// Before there's a book: what it will be, and one button.
-private struct StoryWelcome: View {
-    let made: Bool
-    let open: () -> Void
-    @ObservedObject private var scanner = StoryScanner.shared
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-    @Environment(\.dynamicTypeSize) private var large
-    @State private var style = StoryWords.load().style
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 28) {
-                    StoryGlobePicture(style: style, snows: true)
-                        .frame(maxWidth: 250)
-                        .background { RadialGradient(colors: [MemorySky.clearing.opacity(0.35), .clear], center: .center, startRadius: 0, endRadius: 250).frame(width: 500, height: 500) }
-                    VStack(spacing: 12) {
-                        Text(title)
-                            .font(.system(.largeTitle, design: .serif).weight(.semibold))
-                            .accessibilityAddTraits(.isHeader)
-                        Text(detail).foregroundStyle(.white.opacity(0.85))
-                    }
-                    .multilineTextAlignment(.center)
-                    if large.isAccessibilitySize { next }
-                }
-                .padding(.horizontal, 28)
-                .frame(maxWidth: .infinity)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .defaultScrollAnchor(large.isAccessibilitySize ? .top : .center)
-            // The largest text leaves no room to keep it in view.
-            .safeAreaInset(edge: .bottom) { if !large.isAccessibilitySize { next.padding(.horizontal, 28).padding(.bottom, 12) } }
-            .background { LinearGradient(colors: [Color(red: 0.02, green: 0.04, blue: 0.13), Color(red: 0.14, green: 0.20, blue: 0.42)], startPoint: .top, endPoint: .bottom).ignoresSafeArea() }
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close", systemImage: "xmark") { dismiss() }.accessibilityIdentifier("story-close") } }
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .animation(.default, value: scanner.state)
-        }
-        .environment(\.colorScheme, .dark)
-        .sensoryFeedback(.success, trigger: made)
-    }
-
-    private var title: String {
-        switch scanner.state {
-        case .scanning: "Looking Through Your Year"
-        case .ready: made ? "Your Book Is Ready" : "No Photos Yet"
-        default: "Your Year in Snow Globes"
-        }
-    }
-
-    private var detail: String {
-        switch scanner.state {
-        case .idle: "\(Agent.name) picks the best photos of each month and puts them in a storybook you can send as a video."
-        case .denied: "\(Agent.name) needs to see your photos to make it. They stay on your iPhone."
-        case .scanning: "Keep \(Agent.name) open. If it stops, it carries on from here next time."
-        case .ready: made ? "Every photo and every word can be changed." : "There are no photos from the last twelve months that \(Agent.name) can see."
-        }
-    }
-
-    @ViewBuilder private var next: some View {
-        switch scanner.state {
-        case .idle:
-            VStack(spacing: 12) {
-                button("Find This Year’s Photos", id: "story-scan") { scanner.start() }
-                Text("This happens on your iPhone. No photos are uploaded.").font(.footnote).foregroundStyle(.white.opacity(0.75)).multilineTextAlignment(.center)
-            }
-        case .denied:
-            button("Open Settings", id: "story-settings") { URL(string: UIApplication.openSettingsURLString).map { openURL($0) } }
-        case let .scanning(done, total):
-            VStack(spacing: 16) {
-                ProgressView(value: Double(done), total: Double(max(total, 1))) { EmptyView() } currentValueLabel: {
-                    Text("\(done) of \(total) photos").monospacedDigit().foregroundStyle(.white.opacity(0.75)).frame(maxWidth: .infinity)
-                }
-                Button("Stop") { scanner.stop() }.accessibilityIdentifier("story-stop")
-            }
-        case .ready:
-            if made { button("Open the Book", id: "story-open", action: open) } else { button("Look Again", id: "story-scan") { scanner.start() } }
-        }
-    }
-
-    private func button(_ title: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Text(title).font(.headline).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity) }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .accessibilityIdentifier(id)
-    }
 }
 
 extension View {
