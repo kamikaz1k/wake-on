@@ -77,7 +77,6 @@ struct StoryBookView: View {
         .onDisappear { player.watchForShakes(false); gift.unwrap() }
         .onChange(of: player.page) { held = nil; if made { StoryTips.turn.invalidate(reason: .actionPerformed) } }
         .onChange(of: tray) { if tray != .ornaments { held = nil } }
-        .fullScreenCover(isPresented: $watching) { if let film = gift.film { StoryWatch(film: film) } }
         .sensoryFeedback(.impact(weight: .medium), trigger: heldAt)
         .sensoryFeedback(.impact(weight: .light), trigger: player.page)
         .sensoryFeedback(.success, trigger: gift.film) { $1 != nil }
@@ -122,7 +121,7 @@ struct StoryBookView: View {
                 // The glass lies on it.
                 .accessibilitySortPriority(-1)
             if sending {
-                StoryBox(size: size, open: gift.film == nil ? nil : { watching = true })
+                StoryBox(size: size, open: gift.film.map { film in { watching = true; StoryWatch.present(film) { watching = false } } })
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
             if let writing {

@@ -75,24 +75,26 @@ struct StoryBox: View {
     }
 }
 
-/// The video, full screen.
-struct StoryWatch: View {
-    let film: URL
-    @State private var player: AVPlayer?
-    @Environment(\.dismiss) private var dismiss
+/// The video in the system's own player, full screen, with its own Close button.
+final class StoryWatch: AVPlayerViewController {
+    private var closed: () -> Void = {}
 
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
-            if let player { VideoPlayer(player: player).ignoresSafeArea() }
-            StoryKnob("Close", "xmark", id: "story-watch-close", size: 44) { dismiss() }.padding(.leading, 16)
-        }
-        .statusBarHidden()
-        .onAppear {
-            let player = AVPlayer(url: film)
-            self.player = player
-            player.play()
-        }
-        .onDisappear { player?.pause() }
+    static func present(_ film: URL, closed: @escaping () -> Void) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard var top = scenes.flatMap(\.windows).first(where: \.isKeyWindow)?.rootViewController else { return closed() }
+        while let next = top.presentedViewController { top = next }
+        let watch = StoryWatch()
+        watch.player = AVPlayer(url: film)
+        watch.closed = closed
+        // Over the book and not in its place: it would count as closed, and unwrap the box.
+        watch.modalPresentationStyle = .overFullScreen
+        top.present(watch, animated: true) { watch.player?.play() }
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard isBeingDismissed || presentingViewController == nil else { return }
+        player?.pause()
+        closed()
     }
 }
