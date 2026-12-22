@@ -70,6 +70,38 @@ final class StoryBookTests: XCTestCase {
         return StoryEditor(words: StoryWords(), scanner: scanner)
     }
 
+    /// The builder: any place on a page, by itself, and the others never move.
+    @MainActor func testAnyPlaceCanBeChangedFromTheBuilder() async throws {
+        let editor = try await editor(), first = editor.book, page = first.pages[4]
+        var want = page.photos
+        want[3] = "m4p7"
+        editor.put("m4p7", at: 3, on: page)
+        XCTAssertEqual(editor.book.pages[4].photos, want)
+        want[3] = "m4p8"
+        editor.put("m4p8", at: 3, on: page)
+        XCTAssertEqual(editor.book.pages[4].photos, want, "the one tried before is gone again")
+        // Another place, straight after.
+        want[1] = "m4p7"
+        editor.put("m4p7", at: 1, on: editor.book.pages[4])
+        XCTAssertEqual(editor.book.pages[4].photos, want)
+        want.swapAt(1, 4)
+        editor.trade(1, 4, on: page.start)
+        XCTAssertEqual(editor.book.pages[4].photos, want)
+        want.swapAt(0, 2)
+        editor.put(want[0], at: 0, on: editor.book.pages[4])
+        XCTAssertEqual(editor.book.pages[4].photos, want, "one that hangs there trades places")
+        // The cover's ornaments come from the book.
+        let other = try XCTUnwrap(first.pages[7].photos.last)
+        var cover = editor.book.cover
+        cover[2] = other
+        editor.put(other, at: 2, on: nil)
+        XCTAssertEqual(editor.book.cover, cover)
+        editor.put("m1p9", at: 2, on: nil)
+        XCTAssertFalse(editor.book.cover.contains("m1p9"))
+        while editor.canUndo { editor.undo() }
+        XCTAssertEqual(editor.book, first)
+    }
+
     /// Tapping through a month's photos: each takes the first one's place, and nothing else moves.
     @MainActor func testPhotosAreGoneThroughInAMonthsGlobe() async throws {
         let editor = try await editor(), first = editor.book, page = first.pages[4]
@@ -121,6 +153,21 @@ final class StoryBookTests: XCTestCase {
         editor.put(page.photos[2], on: two)
         XCTAssertEqual(editor.book.pages[6].main, page.photos[2])
         XCTAssertEqual(Set(editor.book.pages[6].photos), Set(page.photos), "nothing had to go")
+    }
+
+    /// In the builder an ornament is exchanged also where there's room; the empty place adds one.
+    @MainActor func testOneMoreIsHungInTheEmptyPlace() async throws {
+        let editor = try await editor(4), page = editor.book.pages[6]
+        editor.scanner.choice = StoryScanner.Choices(rejected: [page.photos[2], page.photos[3]], chosen: [])
+        let two = editor.book.pages[6]
+        editor.put(page.photos[2], at: 1, on: two)
+        XCTAssertEqual(editor.book.pages[6].photos, [two.main, page.photos[2]])
+        editor.undo()
+        XCTAssertEqual(editor.book.pages[6], two)
+        editor.put(page.photos[3], at: 2, on: two)
+        XCTAssertEqual(editor.book.pages[6].photos, two.photos + [page.photos[3]])
+        editor.put(page.photos[2], at: 2, on: two)
+        XCTAssertEqual(editor.book.pages[6].photos, two.photos + [page.photos[2]], "trying another doesn't add up")
     }
 
     @MainActor func testWordsAndLooksCanBeTakenBack() async throws {

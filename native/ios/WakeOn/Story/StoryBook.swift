@@ -156,19 +156,28 @@ struct StoryWords: Codable, Equatable {
     ]
 
     /// Puts a page's ornament in the globe, and hangs what was in the globe in its place.
-    mutating func swap(_ page: StoryPage, ornament: Int) {
-        guard page.photos.indices.contains(ornament + 1) else { return }
+    mutating func swap(_ page: StoryPage, ornament: Int) { swap(page, 0, ornament + 1) }
+
+    /// Two places on a page: 0 the globe, then the ornaments.
+    mutating func swap(_ page: StoryPage, _ a: Int, _ b: Int) {
+        guard page.photos.indices.contains(a), page.photos.indices.contains(b) else { return }
         var photos = page.photos
-        photos.swapAt(0, ornament + 1)
-        mains[Self.key(page.start)] = photos[0]
-        orders[Self.key(page.start)] = photos
+        photos.swapAt(a, b)
+        arrange(page.start, photos)
+    }
+
+    mutating func arrange(_ month: Date, _ photos: [String]) {
+        mains[Self.key(month)] = photos[0]
+        orders[Self.key(month)] = photos
     }
 
     /// The same on the cover.
-    mutating func swapCover(_ book: StoryBook, ornament: Int) {
-        guard book.cover.indices.contains(ornament + 1) else { return }
+    mutating func swapCover(_ book: StoryBook, ornament: Int) { swapCover(book, 0, ornament + 1) }
+
+    mutating func swapCover(_ book: StoryBook, _ a: Int, _ b: Int) {
+        guard book.cover.indices.contains(a), book.cover.indices.contains(b) else { return }
         cover = book.cover
-        cover.swapAt(0, ornament + 1)
+        cover.swapAt(a, b)
     }
 
     /// Puts any photo in the cover's globe; nil goes back to the last month's. If it was hanging

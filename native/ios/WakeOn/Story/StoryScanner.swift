@@ -112,14 +112,14 @@ final class StoryScanner: ObservableObject {
         }
     }
 
-    /// Puts a photo the user chose in the book, in place of `old` if given.
-    func use(_ photo: StoryPhoto, insteadOf old: StoryPhoto?) {
+    /// Puts a photo the user chose in the book, in place of `old` if given. `others`: they stay.
+    func use(_ photo: StoryPhoto, insteadOf old: StoryPhoto?, keeping others: [String] = []) {
         if let old {
             rejected.insert(old.id)
             chosen.remove(old.id)
         }
         rejected.remove(photo.id)
-        chosen.insert(photo.id)
+        chosen.formUnion([photo.id] + others)
         saveChoices()
         guard let m = months.firstIndex(where: { $0.contains(photo) }) else { return }
         months[m] = StoryPicker.month(months[m].start, photos: all(in: months[m]), rejected: rejected, chosen: chosen)

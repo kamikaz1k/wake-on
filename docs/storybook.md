@@ -37,6 +37,12 @@ and for everyone from Christmas Eve 2026, by the phone's own date (`StoryGate`).
   The scene keeps every frame while glass moves over it, even where the drawer then misses some:
   the globe comes first (the user's call). Drawn at half the rate, the drawer missed none.
   `story_slide` in the log counts the frames missed; `-story-slides` plays the drawer to measure it.
+- **The whole year on one plain page** (`StoryBuilder`, the grid button beside Edit; the user asked
+  for it to edit quickly): the cover, every month and the tree's letter, each with its words and its
+  photos in a row, the globe's first. Tap a photo and the month's come up below, to exchange just
+  that one; drag one onto another of its month and they trade places; tap the words to write them.
+  An empty place takes one more, where the month has more. The small globe opens the book there. The
+  scene is paused meanwhile. `-story-builder`, `-story-builder-slot 2` open it (DEBUG builds).
 - **Everything shows at once and can be undone** (`StoryEditor`), one change at a time. Going
   through a month's photos doesn't add up: each takes the place of the one that was there at first,
   and the other ornaments stay as they are.

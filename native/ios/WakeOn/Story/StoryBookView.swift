@@ -26,6 +26,8 @@ struct StoryBookView: View {
     /// How tall what's said over the beads is, when something is.
     @State private var said: CGFloat = 0
     @State private var sending = false
+    /// The whole year on one page.
+    @State private var building = false
     @State private var watching = false
     @GestureState private var touch: CGPoint?
     @FocusState private var field: StoryPen.Field?
@@ -55,6 +57,9 @@ struct StoryBookView: View {
         .persistentSystemOverlays(reading ? .hidden : .automatic)
         .overlay { if reading { StoryTipsView(ready: player.cleared) } }
         .presentationBackground(StoryStorm.sky)
+        .fullScreenCover(isPresented: $building) {
+            StoryBuilder(editor: editor, page: player.page, chosen: builderStart, show: { player.turn($0 - player.page); building = false }, done: { building = false })
+        }
         .task {
             if made { StoryTips.begin() }
             // The first screen says something else there.
@@ -88,12 +93,22 @@ struct StoryBookView: View {
         .sensoryFeedback(.success, trigger: found) { $1 }
     }
 
+    /// `-story-builder-slot 2`: that place chosen on the page the book is open at.
+    private var builderStart: StoryBuilder.Place? {
+        #if DEBUG
+        let args = ProcessInfo.processInfo.arguments
+        if let i = args.firstIndex(of: "-story-builder-slot"), i + 1 < args.count, let slot = Int(args[i + 1]) { return .init(month: page(editor.book)?.start, slot: slot) }
+        #endif
+        return nil
+    }
+
     #if DEBUG
-    /// `-story-film`: make the video straight away. `-story-tray photos` (or another, or `write`):
+    /// `-story-builder`: the whole year. `-story-film`: make the video straight away. `-story-tray photos` (or another, or `write`):
     /// begin there. `-story-ornament`: with the page's first one held.
     /// `-story-slides`: measure the drawer going in and out.
     private func launch() {
         let args = ProcessInfo.processInfo.arguments
+        if args.contains("-story-builder") { building = true }
         if args.contains("-story-film") { Task { try? await Task.sleep(for: .seconds(8)); send() } }
         // Opens and shuts it a few times, to read `story_slide` in the log afterwards.
         if args.contains("-story-slides") {
@@ -118,7 +133,7 @@ struct StoryBookView: View {
     private func scene(_ book: StoryBook, _ size: CGSize) -> some View {
         let lift = lift(book, size)
         return ZStack {
-            StoryMetalView(player: player, paused: scenePhase != .active || gift.filming || watching, calm: tray != nil || writing != nil, still: reduceMotion, raised: lift > 0)
+            StoryMetalView(player: player, paused: scenePhase != .active || gift.filming || watching || building, calm: tray != nil || writing != nil, still: reduceMotion, raised: lift > 0)
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 8)
                     .onChanged { if made, writing == nil, !sending { player.drag($0.translation.width / size.width, down: $0.translation.height / size.width) } }
@@ -211,6 +226,7 @@ struct StoryBookView: View {
             else {
                 StoryKnob(label: "Put the Book Away", id: "story-close") { dismiss() } icon: { StoryGlobeIcon().frame(width: 26, height: 26) }
                 Spacer(minLength: 0)
+                StoryKnob("The Whole Year", "square.grid.2x2", id: "story-builder") { building = true }
                 Button { open(player.atEnd ? .ornaments : .photos) } label: {
                     Label("Edit", systemImage: "slider.horizontal.3").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
                         .frame(width: 128, height: 52)
@@ -317,7 +333,7 @@ struct StoryBookView: View {
         guard let writing else { return }
         field = nil
         // Left empty, a month gets its usual line back.
-        for (key, line) in editor.words.lines where line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { editor.words.lines[key] = nil }
+        editor.tidy()
         if editor.words == writing.before { editor.undo() }
         player.hushed = nil
         withAnimation(StoryDrawer.slide) { (self.writing, tray) = (nil, writing.listed ? .words : nil) }

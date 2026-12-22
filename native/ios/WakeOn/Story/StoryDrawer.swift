@@ -157,15 +157,18 @@ struct StoryDrawer: View {
 
 /// The month's photos, or the whole year's for the cover, as in Photos. The one that's tapped is in
 /// the globe at once.
-private struct StoryPhotosTray: View {
+struct StoryPhotosTray: View {
     let editor: StoryEditor
     /// Nil for the cover.
     let page: StoryPage?
+    /// Which place on it: 0 the globe, then the ornaments. The cover's come from the book.
+    var slot = 0
     let shown: String?
     let hung: Set<String>
     @Binding var tall: Bool
     let scrolling: (Bool) -> Void
     @State private var months: [StoryMonthPhotos] = []
+    private struct Asked: Equatable { let month: Date?; let slot: Int }
     @ObservedObject private var scanner = StoryScanner.shared
     @Environment(\.openURL) private var openURL
 
@@ -176,7 +179,7 @@ private struct StoryPhotosTray: View {
                     ForEach(months) { month in
                         Section {
                             ForEach(month.photos) { photo in
-                                StoryTile(photo: photo, on: photo.id == shown, hung: hung.contains(photo.id)) { editor.put(photo.id, on: page) }
+                                StoryTile(photo: photo, on: photo.id == shown, hung: hung.contains(photo.id)) { editor.put(photo.id, at: slot, on: page) }
                                     .equatable()
                                     .accessibilityIdentifier("story-photo")
                             }
@@ -195,10 +198,14 @@ private struct StoryPhotosTray: View {
             }
             .scrollIndicators(.hidden)
             .modifier(Scrolling(tell: scrolling) { if !tall { withAnimation(StoryDrawer.slide) { tall = true } } })
-            .onChange(of: page?.start, initial: true) {
+            .onChange(of: Asked(month: page?.start, slot: slot), initial: true) { before, now in
                 editor.settle()
-                let year = scanner.months
-                months = scanner.all(in: page.map { page in year.filter { $0.start == page.start } } ?? year).filter { !$0.photos.isEmpty }
+                if months.isEmpty || before.month != now.month || now.month == nil {
+                    let year = scanner.months, book = page == nil && slot > 0 ? Set(editor.book.pages.flatMap(\.photos)) : nil
+                    months = scanner.all(in: page.map { page in year.filter { $0.start == page.start } } ?? year)
+                        .map { month in StoryMonthPhotos(start: month.start, photos: month.photos.filter { book?.contains($0.id) ?? true }) }
+                        .filter { !$0.photos.isEmpty }
+                }
                 Task { scroll.scrollTo(shown, anchor: page == nil ? .center : .bottom) }
             }
         }
@@ -269,7 +276,7 @@ struct StoryTile: View, Equatable {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Photo from \(photo.date.formatted(date: .long, time: .shortened))")
-        .accessibilityValue(on ? "In the globe" : hung ? "Hanging as an ornament" : "")
+        .accessibilityValue(on ? "Chosen" : hung ? "On this page" : "")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 }
